@@ -4,6 +4,7 @@ import unittest
 from struct import pack_into
 
 from freenet import delegates as d, wire
+from tests.test_api import Script
 
 
 # Use node tests/delegate.cjs with @freenetorg/freenet-stdlib 0.4.0.
@@ -110,3 +111,47 @@ class DelegateRequests(unittest.TestCase):
         with self.assertRaises(ValueError):
             d.messages(KEY, d.ApplicationMessage(b"", bytes(409600)))
         d.messages(KEY, d.ApplicationMessage(b"", bytes(409599)))
+
+
+class DelegateClient(unittest.IsolatedAsyncioTestCase):
+    async def test_lifecycle(self):
+        key, frame = d.register_request(b"wasm", b"params")
+        empty = d.DelegateResponse("delegate", key.instance,
+                                   code_hash=key.code_hash)
+        reply = d.DelegateResponse("delegate", key.instance,
+                                   code_hash=key.code_hash, values=VALUES)
+        client = Script(empty, reply, wire.Response("ok"))
+        handle = await client.register_delegate(b"wasm", b"params")
+        self.assertEqual(handle.key, key)
+        self.assertEqual(await handle.send(b"hello"), VALUES)
+        self.assertTrue(client.closed)
+        await handle.unregister()
+        self.assertEqual(client.frames, [
+            frame, d.messages(key, b"hello", parameters=b"params"),
+            d.unregister(key),
+        ])
+
+    async def test_listen(self):
+        client = Script(wire.decode(FRAME), wire.decode(FRAME))
+        batches = client.delegate(KEY).listen(b"begin")
+        self.assertEqual([x async for x in batches], [VALUES, VALUES])
+        self.assertTrue(client.closed)
+
+    async def test_wrong_response(self):
+        bad = [
+            wire.Response("ok"),
+            d.DelegateResponse("delegate", bytes(32), code_hash=KEY.code_hash),
+            d.DelegateResponse("delegate", KEY.instance, code_hash=bytes(32)),
+        ]
+        for reply in bad:
+            client = Script(reply)
+            with self.assertRaises(wire.ProtocolError):
+                await client.delegate(KEY).send(b"hello")
+            self.assertTrue(client.closed)
+        with self.assertRaises(wire.ProtocolError):
+            await Script(wire.decode(FRAME)).delegate(KEY).unregister()
+
+    async def test_keyed_removal(self):
+        empty = d.DelegateResponse("delegate", KEY.instance,
+                                   code_hash=KEY.code_hash)
+        await Script(empty).delegate(KEY).unregister()

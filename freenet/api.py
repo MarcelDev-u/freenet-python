@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, AsyncGenerator, Callable, Generic, TypeVar, overload
 
 from . import wire
-from .transport import Transport
+from .delegates import Delegates
 
 T = TypeVar("T")
 Key = str | bytes
@@ -58,7 +58,7 @@ def _check(response: wire.Response, kind: str, key: bytes) -> None:
         raise wire.ProtocolError("The response has a different contract key.")
 
 
-class Client(Transport):
+class Client(Delegates):
     """Send contract operations through a Freenet node."""
 
     async def get(self, key: Key, *,

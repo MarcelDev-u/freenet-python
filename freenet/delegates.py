@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from dataclasses import dataclass, field
 
 from blake3 import blake3
 
 from . import wire
+from .transport import Transport
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,3 +164,62 @@ def messages(key: DelegateKey, *values: Inbound,
     items = b.tables([_inbound(b, value) for value in values])
     body = b.table(_key(b, key), b.CreateByteVector(parameters), items)
     return b.finish(2, b.union(1, body))
+
+
+def _values(response: wire.Response, key: DelegateKey) -> tuple[Outbound, ...]:
+    if not isinstance(response, DelegateResponse):
+        raise wire.ProtocolError("Expected a delegate response.")
+    if response.key != key.instance or response.code_hash != key.code_hash:
+        raise wire.ProtocolError("The delegate key does not match.")
+    return response.values
+
+
+def _check_empty(response: wire.Response, key: DelegateKey) -> None:
+    if _values(response, key):
+        raise wire.ProtocolError("Unexpected messages in the acknowledgement.")
+
+
+@dataclass(frozen=True, slots=True)
+class Delegate:
+    """Send messages to one delegate on the connected node."""
+
+    client: Transport
+    key: DelegateKey
+    parameters: bytes = field(default=b"", repr=False)
+
+    async def listen(
+        self, *values: Inbound
+    ) -> AsyncGenerator[tuple[Outbound, ...], None]:
+        """Yield the initial reply and later batches on a separate socket."""
+        frame = messages(self.key, *values, parameters=self.parameters)
+        async with aclosing(self.client.stream(frame)) as stream:
+            async for response in stream:
+                yield _values(response, self.key)
+
+    async def send(self, *values: Inbound) -> tuple[Outbound, ...]:
+        """Send a batch and close the connection after the first reply."""
+        async with aclosing(self.listen(*values)) as batches:
+            return await anext(batches)
+
+    async def unregister(self) -> None:
+        """Request removal. The node can delete stored data."""
+        def check(response: wire.Response) -> None:
+            if response.kind != "ok":
+                _check_empty(response, self.key)
+
+        await self.client.request(unregister(self.key), check=check)
+
+
+class Delegates(Transport):
+    """Register or select a delegate."""
+
+    def delegate(self, key: DelegateKey, parameters: bytes = b"") -> Delegate:
+        """Bind an existing delegate without a network request."""
+        return Delegate(self, key, parameters)
+
+    async def register_delegate(self, code: bytes,
+                                parameters: bytes = b"") -> Delegate:
+        """Register raw WebAssembly and return a delegate handle."""
+        key, frame = register_request(code, parameters)
+        await self.request(frame, check=lambda reply: _check_empty(reply, key))
+        return self.delegate(key, parameters)
