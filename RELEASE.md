@@ -1,0 +1,29 @@
+# Check a release
+
+Use a clean checkout and Python 3.10 or later. Run these commands in the
+project root. Choose a new output directory for each build.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install '.[dev]'
+flake8
+python -m unittest discover
+out=$(mktemp -d)
+python -m build --outdir "$out"
+python tools/check_dist.py "$out"
+echo "$out"
+```
+
+The build produces a source archive and builds the wheel from that archive.
+To build offline after setup, add `--no-isolation` to the build command.
+
+The check uses Twine in strict mode. It renders the package description.
+It compares both archives with the checkout and verifies the command
+entry point. It installs the wheel in a temporary directory without access
+to an index. It runs the CLI and the test suite there with dependencies
+from the active environment. Tests use local sockets. These commands do
+not publish files.
+
+Before publication, confirm the version, project ownership, distribution
+rights and license. Inspect the package description and both archives.
