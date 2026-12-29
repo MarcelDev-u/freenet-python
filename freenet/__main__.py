@@ -35,8 +35,9 @@ def main() -> None:
             sys.stdout.buffer.write(asyncio.run(_read(args)))
     except asyncio.TimeoutError:
         parser.exit(1, "The request timed out.\n")
-    except (ValueError, NodeError, ProtocolError, TransportError, OSError) as e:
-        parser.exit(1, f"{e}\n")
+    except (ValueError, NodeError, ProtocolError, TransportError,
+            OSError) as exc:
+        parser.exit(1, f"{exc}\n")
 
 
 if __name__ == "__main__":
