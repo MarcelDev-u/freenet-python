@@ -28,7 +28,7 @@ def _branch(condition: bytes, yes: bytes, no: bytes) -> bytes:
     return b"\x11" + condition + lengths + yes + no
 
 
-def _expr(node: ast.expr, names: list[str], depth: int = 0):
+def _expr(node: ast.expr, names: dict[str, type], depth: int = 0):
     """Emit a typed prefix expression. Reject unsupported nodes."""
     if depth >= 32:
         raise ValueError("Expression depth exceeds 32")
@@ -37,8 +37,7 @@ def _expr(node: ast.expr, names: list[str], depth: int = 0):
         return _expr(child, names, depth + 1)
 
     if isinstance(node, ast.Name) and node.id in names:
-        kind = bool if node.id == "delta" else bytes
-        return kind, bytes([1, names.index(node.id)])
+        return names[node.id], bytes([1, list(names).index(node.id)])
     if isinstance(node, ast.Constant):
         value = node.value
         if type(value) is bytes:
@@ -68,18 +67,20 @@ def _expr(node: ast.expr, names: list[str], depth: int = 0):
                 return a, bytes([8 if func == "max" else 9]) + x + y
         if func == "bytes" and len(args) == 1:
             items = args[0]
-            if (isinstance(items, (ast.List, ast.Tuple))
-                    and len(items.elts) == 1):
-                kind, data = emit(items.elts[0])
-                if kind is int:
-                    return bytes, b"\x12" + data
+            if isinstance(items, (ast.List, ast.Tuple)):
+                entries = [emit(item) for item in items.elts]
+                if all(t is int for t, _ in entries):
+                    body = b"".join(code for _, code in entries)
+                    return bytes, pack("<BI", 18, len(entries)) + body
     if isinstance(node, ast.BinOp):
         a, x = emit(node.left)
         b, y = emit(node.right)
         if isinstance(node.op, ast.Add) and a is b and a in (bytes, int):
             return a, b"\x07" + x + y
-        if isinstance(node.op, ast.Sub) and a is int and b is int:
-            return int, b"\x13" + x + y
+        operators = {ast.Sub: 19, ast.Mult: 20, ast.BitAnd: 21,
+                     ast.BitOr: 22, ast.BitXor: 23}
+        if type(node.op) in operators and a is int and b is int:
+            return int, bytes([operators[type(node.op)]]) + x + y
     if isinstance(node, ast.Compare) and len(node.ops) == 1:
         a, x = emit(node.left)
         b, y = emit(node.comparators[0])
@@ -108,6 +109,12 @@ def _expr(node: ast.expr, names: list[str], depth: int = 0):
     raise ValueError(f"Unsupported expression or types on line {node.lineno}")
 
 
+def _annotation(node: ast.expr | None, expected: type) -> None:
+    if node is not None:
+        if not isinstance(node, ast.Name) or node.id != expected.__name__:
+            raise ValueError(f"Expected a {expected.__name__} annotation")
+
+
 def _compile(source: str, kind: str) -> dict[str, bytes]:
     if kind not in _HOOKS:
         raise ValueError("Select contract or delegate")
@@ -127,14 +134,21 @@ def _compile(source: str, kind: str) -> dict[str, bytes]:
         if fn.name in result:
             raise ValueError(f"Duplicate hook {fn.name}")
         args = fn.args
-        names = [arg.arg for arg in args.args]
-        expected = list(hooks[fn.name])
-        if (names not in (expected, expected + ["parameters"])
-                or args.defaults or args.kwonlyargs or args.posonlyargs
-                or args.vararg or args.kwarg or fn.decorator_list
-                or fn.returns or any(a.annotation for a in args.args)
+        actual = args.posonlyargs + args.args
+        expected = (*hooks[fn.name], "parameters")
+        if (len(actual) not in (len(expected), len(expected) - 1)
+                or args.defaults or args.kwonlyargs or args.vararg
+                or args.kwarg or fn.decorator_list
                 or getattr(fn, "type_params", None)):
             raise ValueError(f"Invalid arguments for {fn.name}")
+        names: dict[str, type] = {}
+        for arg, key in zip(actual, expected):
+            if arg.arg in names or arg.arg in {"len", "max", "min", "bytes"}:
+                raise ValueError("Duplicate or reserved argument")
+            kind_type = bool if key == "delta" else bytes
+            _annotation(arg.annotation, kind_type)
+            names[arg.arg] = kind_type
+        _annotation(fn.returns, bool if fn.name == "validate" else bytes)
         if (len(fn.body) != 1 or not isinstance(fn.body[0], ast.Return)
                 or fn.body[0].value is None):
             raise ValueError(f"Use one return expression in {fn.name}")
@@ -259,7 +273,7 @@ impl<'a> Vm<'a> {
                 let index = if i < 0 { x.len() as i64 + i } else { i };
                 Some(Number(*x.get(usize::try_from(index).ok()?)? as i64))
             }
-            7..=15 | 19 => {
+            7..=15 | 19..=23 => {
                 let x = self.eval(pc, next)?;
                 let y = self.eval(pc, next)?;
                 if std::mem::discriminant(&x) != std::mem::discriminant(&y) {
@@ -271,7 +285,9 @@ impl<'a> Vm<'a> {
                         (Data(a), Data(b)) => {
                             let n = a.len().checked_add(b.len())?;
                             self.budget = self.budget.checked_sub(n)?;
-                            let mut out = a.into_owned();
+                            let mut out = Vec::new();
+                            out.try_reserve_exact(n).ok()?;
+                            out.extend_from_slice(&a);
                             out.extend_from_slice(&b);
                             Data(Cow::Owned(out))
                         }
@@ -285,11 +301,19 @@ impl<'a> Vm<'a> {
                     13 => Bool(x <= y),
                     14 => Bool(x > y),
                     15 => Bool(x >= y),
-                    19 => match (x, y) {
-                        (Number(a), Number(b)) => Number(a.checked_sub(b)?),
-                        _ => return None,
-                    },
-                    _ => return None,
+                    _ => {
+                        let (Number(a), Number(b)) = (x, y) else {
+                            return None;
+                        };
+                        Number(match op {
+                            19 => a.checked_sub(b)?,
+                            20 => a.checked_mul(b)?,
+                            21 => a & b,
+                            22 => a | b,
+                            23 => a ^ b,
+                            _ => return None,
+                        })
+                    }
                 })
             }
             16 => Some(Bool(!self.eval(pc, next)?.boolean()?)),
@@ -304,8 +328,17 @@ impl<'a> Vm<'a> {
                 if branch.is_empty() { Some(result) } else { None }
             }
             18 => {
-                let Number(n) = self.eval(pc, next)? else { return None };
-                Some(Data(Cow::Owned(vec![u8::try_from(n).ok()?])))
+                let n = size(pc)?;
+                self.budget = self.budget.checked_sub(n)?;
+                let mut out = Vec::new();
+                out.try_reserve_exact(n).ok()?;
+                for _ in 0..n {
+                    let Number(x) = self.eval(pc, next)? else {
+                        return None;
+                    };
+                    out.push(u8::try_from(x).ok()?);
+                }
+                Some(Data(Cow::Owned(out)))
             }
             _ => None,
         }
