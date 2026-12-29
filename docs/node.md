@@ -21,3 +21,18 @@ Use Client for contract operations.
 Reports can contain private peer information. The local-only mode of
 Freenet 1.0.1 can reject queries with `QueryError`. The numeric error
 code is in `.tag`. A different protocol version can cause ProtocolError.
+
+## Use typed fields
+
+The report types in `freenet.reports` describe dictionaries. No conversion
+step is necessary. An optional section can have a null value.
+
+```python
+from freenet import Diagnostics, Node
+from freenet.reports import NodeDiagnosticsResponse
+
+async def uptime(node: Node) -> int | None:
+    report: NodeDiagnosticsResponse = await node.diagnostics(Diagnostics())
+    info = report["node_info"]
+    return None if info is None else info["uptime_seconds"]
+```
