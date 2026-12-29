@@ -5,7 +5,7 @@ from struct import unpack
 from .wire import ProtocolError
 
 
-async def payloads(receive, limit, key=None):
+async def payloads(receive, limit, key=None, *, raw=False):
     """Yield the serialized response, with or without a stream header."""
     stream_id = count = size = None
     index = received = 0
@@ -21,8 +21,10 @@ async def payloads(receive, limit, key=None):
             if not 0 < size <= limit or (kind, len(frame)) not in (
                     (0, 89), (1, 24)):
                 raise ProtocolError("Invalid stream size or content")
-            if kind == 0 and (frame[24:56] != key or frame[88] != 0):
-                raise ProtocolError("Unexpected GET stream metadata")
+            if kind == 0:
+                wrong = frame[24:56] != key or frame[88] != 0
+                if frame[88] > 1 or (not raw and wrong):
+                    raise ProtocolError("Unexpected GET stream metadata")
             continue
         if result or tag != 4:
             if stream_id is not None or len(frame) > limit:
