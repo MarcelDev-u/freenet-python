@@ -45,8 +45,9 @@ class NodeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data, pack("<II", 4, tag) + config)
 
     def test_errors(self):
-        with self.assertRaisesRegex(QueryError, "not supported"):
+        with self.assertRaises(QueryError) as rejected:
             _Reader(pack("<IIQ", 1, 6, 13) + b"not supported").report(0)
+        self.assertEqual(rejected.exception.cause, "not supported")
         for tag, frame in enumerate(FRAMES):
             for bad in (frame[:-1], frame + b"x", frame[:5]):
                 with self.assertRaises(ProtocolError):

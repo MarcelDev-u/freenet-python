@@ -19,6 +19,8 @@ It also supports the native query and stream formats of freenet-stdlib
 | Register a delegate and send a message | `docs/delegates.md` |
 | Read large states in blocks | `docs/streaming.md` |
 | Inspect a node | `docs/node.md` |
+| Send native bincode messages | `docs/native.md` |
+| Handle native node errors | `docs/errors.md` |
 | Build Rust modules from Python | `docs/wasm.md` |
 
 Use Python for client code and build automation. Edit the generated Rust
