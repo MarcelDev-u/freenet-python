@@ -1,0 +1,320 @@
+"""Compile a restricted Python syntax for a small interpreter in WASM."""
+
+import ast
+from pathlib import Path
+from struct import pack
+
+from . import _hooks, wasm
+
+
+_HOOKS = {
+    "contract": {
+        "validate": ("state",),
+        "update": ("state", "data", "delta"),
+        "summarize": ("state",),
+        "get_delta": ("state", "summary"),
+    },
+    "delegate": {"process": ("message",)},
+}
+_COMPARE = {
+    ast.Eq: 10, ast.NotEq: 11, ast.Lt: 12, ast.LtE: 13,
+    ast.Gt: 14, ast.GtE: 15,
+}
+_VERSION = b"FP\x01"
+
+
+def _branch(condition: bytes, yes: bytes, no: bytes) -> bytes:
+    lengths = pack("<II", len(yes), len(no))
+    return b"\x11" + condition + lengths + yes + no
+
+
+def _expr(node: ast.expr, names: list[str], depth: int = 0):
+    """Emit a typed prefix expression. Reject unsupported nodes."""
+    if depth >= 32:
+        raise ValueError("Expression depth exceeds 32")
+
+    def emit(child):
+        return _expr(child, names, depth + 1)
+
+    if isinstance(node, ast.Name) and node.id in names:
+        kind = bool if node.id == "delta" else bytes
+        return kind, bytes([1, names.index(node.id)])
+    if isinstance(node, ast.Constant):
+        value = node.value
+        if type(value) is bytes:
+            return bytes, pack("<BI", 2, len(value)) + value
+        if type(value) is int and 0 <= value < 2**63:
+            return int, pack("<Bq", 3, value)
+        if type(value) is bool:
+            return bool, bytes([4, value])
+    if isinstance(node, ast.Subscript):
+        target, data = emit(node.value)
+        index, pos = emit(node.slice)
+        if target is bytes and index is int:
+            return int, b"\x06" + data + pos
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        if node.keywords:
+            raise ValueError("Use positional arguments")
+        func = node.func.id
+        args = node.args
+        if func == "len" and len(args) == 1:
+            kind, data = emit(args[0])
+            if kind is bytes:
+                return int, b"\x05" + data
+        if func in ("max", "min") and len(args) == 2:
+            a, x = emit(args[0])
+            b, y = emit(args[1])
+            if a is b:
+                return a, bytes([8 if func == "max" else 9]) + x + y
+        if func == "bytes" and len(args) == 1:
+            items = args[0]
+            if (isinstance(items, (ast.List, ast.Tuple))
+                    and len(items.elts) == 1):
+                kind, data = emit(items.elts[0])
+                if kind is int:
+                    return bytes, b"\x12" + data
+    if isinstance(node, ast.BinOp):
+        a, x = emit(node.left)
+        b, y = emit(node.right)
+        if isinstance(node.op, ast.Add) and a is b and a in (bytes, int):
+            return a, b"\x07" + x + y
+        if isinstance(node.op, ast.Sub) and a is int and b is int:
+            return int, b"\x13" + x + y
+    if isinstance(node, ast.Compare) and len(node.ops) == 1:
+        a, x = emit(node.left)
+        b, y = emit(node.comparators[0])
+        op = _COMPARE.get(type(node.ops[0]))
+        if op and a is b:
+            return bool, bytes([op]) + x + y
+    if isinstance(node, ast.UnaryOp):
+        kind, data = emit(node.operand)
+        if isinstance(node.op, ast.Not) and kind is bool:
+            return bool, b"\x10" + data
+        if isinstance(node.op, ast.USub) and kind is int:
+            return int, b"\x13" + pack("<Bq", 3, 0) + data
+    if isinstance(node, ast.IfExp):
+        check, condition = emit(node.test)
+        a, yes = emit(node.body)
+        b, no = emit(node.orelse)
+        if check is bool and a is b:
+            return a, _branch(condition, yes, no)
+    if isinstance(node, ast.BoolOp) and len(node.values) == 2:
+        a, x = emit(node.values[0])
+        b, y = emit(node.values[1])
+        if a is bool and b is bool:
+            if isinstance(node.op, ast.And):
+                return bool, _branch(x, y, b"\x04\x00")
+            return bool, _branch(x, b"\x04\x01", y)
+    raise ValueError(f"Unsupported expression or types on line {node.lineno}")
+
+
+def _compile(source: str, kind: str) -> dict[str, bytes]:
+    if kind not in _HOOKS:
+        raise ValueError("Select contract or delegate")
+    if not isinstance(source, str) or len(source.encode()) > 65536:
+        raise ValueError("Supply at most 65536 bytes of Python text")
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError) as exc:
+        raise ValueError("Invalid Python source") from exc
+    if sum(1 for _ in ast.walk(tree)) > 512:
+        raise ValueError("The program exceeds 512 syntax nodes")
+    hooks = _HOOKS[kind]
+    result = {}
+    for fn in tree.body:
+        if not isinstance(fn, ast.FunctionDef) or fn.name not in hooks:
+            raise ValueError("Only hook definitions are allowed")
+        if fn.name in result:
+            raise ValueError(f"Duplicate hook {fn.name}")
+        args = fn.args
+        names = [arg.arg for arg in args.args]
+        expected = list(hooks[fn.name])
+        if (names not in (expected, expected + ["parameters"])
+                or args.defaults or args.kwonlyargs or args.posonlyargs
+                or args.vararg or args.kwarg or fn.decorator_list
+                or fn.returns or any(a.annotation for a in args.args)
+                or getattr(fn, "type_params", None)):
+            raise ValueError(f"Invalid arguments for {fn.name}")
+        if (len(fn.body) != 1 or not isinstance(fn.body[0], ast.Return)
+                or fn.body[0].value is None):
+            raise ValueError(f"Use one return expression in {fn.name}")
+        output, code = _expr(fn.body[0].value, names)
+        if output is not (bool if fn.name == "validate" else bytes):
+            raise ValueError(f"Incorrect return type for {fn.name}")
+        result[fn.name] = _VERSION + code
+    if hooks.keys() != result.keys():
+        raise ValueError("Missing hooks: " + ", ".join(hooks.keys() - result))
+    return result
+
+
+def _entry(name: str, inputs: tuple[str, ...]) -> str:
+    signature = []
+    args = []
+    for arg in (*inputs, "parameters"):
+        if arg == "delta":
+            signature.append("delta: bool")
+            args.append("Bool(delta)")
+        else:
+            signature.append(f"{arg}: &[u8]")
+            args.append(f"Data(Cow::Borrowed({arg}))")
+    out = "bool" if name == "validate" else "Vec<u8>"
+    extract = "boolean" if name == "validate" else "bytes"
+    return f"""
+fn {name}({', '.join(signature)}) -> Option<{out}> {{
+    run(include_bytes!("{name}.bin"), &[{', '.join(args)}])?.{extract}()
+}}
+"""
+
+
+def _write(path: Path, kind: str, programs: dict[str, bytes]) -> None:
+    wrapper = _hooks.CONTRACT if kind == "contract" else _hooks.DELEGATE
+    glue = "".join(_entry(k, v) for k, v in _HOOKS[kind].items())
+    files = {f"{k}.bin": code for k, code in programs.items()}
+    files["lib.rs"] = (wrapper + _VM + glue).encode()
+    for name, data in files.items():
+        dest = path / "src" / name
+        if not dest.exists() or dest.read_bytes() != data:
+            dest.write_bytes(data)
+
+
+def create(directory: str | Path, source: str, kind: str = "contract") -> Path:
+    """Create a WASM project that runs Python expression bytecode."""
+    programs = _compile(source, kind)
+    path = wasm.create(directory, kind)
+    (path / ".freenet-backend").write_text("embedded\n", encoding="utf-8")
+    (path / f"{kind}.py").write_text(source, encoding="utf-8")
+    _write(path, kind, programs)
+    return path
+
+
+def prepare(directory: str | Path) -> None:
+    """Compile the Python file again before a build."""
+    path = Path(directory)
+    kinds = [k for k in _HOOKS if (path / f"{k}.py").is_file()]
+    if len(kinds) != 1:
+        raise ValueError("Supply either contract.py or delegate.py")
+    kind = kinds[0]
+    source = (path / f"{kind}.py").read_text(encoding="utf-8")
+    _write(path, kind, _compile(source, kind))
+
+
+_VM = r'''
+use std::borrow::Cow;
+use Value::*;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Value<'a> {
+    Data(Cow<'a, [u8]>),
+    Number(i64),
+    Bool(bool),
+}
+
+impl Value<'_> {
+    fn boolean(self) -> Option<bool> {
+        if let Bool(x) = self { Some(x) } else { None }
+    }
+
+    fn bytes(self) -> Option<Vec<u8>> {
+        if let Data(x) = self { Some(x.into_owned()) } else { None }
+    }
+}
+
+fn take<'a>(code: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+    let head = code.get(..n)?;
+    *code = code.get(n..)?;
+    Some(head)
+}
+
+fn size(code: &mut &[u8]) -> Option<usize> {
+    Some(u32::from_le_bytes(take(code, 4)?.try_into().ok()?) as usize)
+}
+
+struct Vm<'a> {
+    args: &'a [Value<'a>],
+    budget: usize,
+}
+
+impl<'a> Vm<'a> {
+    fn eval(&mut self, pc: &mut &'a [u8], depth: u8) -> Option<Value<'a>> {
+        let next = depth.checked_sub(1)?;
+        let op = *take(pc, 1)?.first()?;
+        match op {
+            1 => self.args.get(*take(pc, 1)?.first()? as usize).cloned(),
+            2 => {
+                let n = size(pc)?;
+                Some(Data(Cow::Borrowed(take(pc, n)?)))
+            }
+            3 => Some(Number(i64::from_le_bytes(
+                take(pc, 8)?.try_into().ok()?
+            ))),
+            4 => Some(Bool(*take(pc, 1)?.first()? != 0)),
+            5 => match self.eval(pc, next)? {
+                Data(x) => Some(Number(x.len() as i64)),
+                _ => None,
+            },
+            6 => {
+                let Data(x) = self.eval(pc, next)? else { return None };
+                let Number(i) = self.eval(pc, next)? else { return None };
+                let index = if i < 0 { x.len() as i64 + i } else { i };
+                Some(Number(*x.get(usize::try_from(index).ok()?)? as i64))
+            }
+            7..=15 | 19 => {
+                let x = self.eval(pc, next)?;
+                let y = self.eval(pc, next)?;
+                if std::mem::discriminant(&x) != std::mem::discriminant(&y) {
+                    return None;
+                }
+                Some(match op {
+                    7 => match (x, y) {
+                        (Number(a), Number(b)) => Number(a.checked_add(b)?),
+                        (Data(a), Data(b)) => {
+                            let n = a.len().checked_add(b.len())?;
+                            self.budget = self.budget.checked_sub(n)?;
+                            let mut out = a.into_owned();
+                            out.extend_from_slice(&b);
+                            Data(Cow::Owned(out))
+                        }
+                        _ => return None,
+                    },
+                    8 => x.max(y),
+                    9 => x.min(y),
+                    10 => Bool(x == y),
+                    11 => Bool(x != y),
+                    12 => Bool(x < y),
+                    13 => Bool(x <= y),
+                    14 => Bool(x > y),
+                    15 => Bool(x >= y),
+                    19 => match (x, y) {
+                        (Number(a), Number(b)) => Number(a.checked_sub(b)?),
+                        _ => return None,
+                    },
+                    _ => return None,
+                })
+            }
+            16 => Some(Bool(!self.eval(pc, next)?.boolean()?)),
+            17 => {
+                let cond = self.eval(pc, next)?.boolean()?;
+                let yes = size(pc)?;
+                let no = size(pc)?;
+                let a = take(pc, yes)?;
+                let b = take(pc, no)?;
+                let mut branch = if cond { a } else { b };
+                let result = self.eval(&mut branch, next)?;
+                if branch.is_empty() { Some(result) } else { None }
+            }
+            18 => {
+                let Number(n) = self.eval(pc, next)? else { return None };
+                Some(Data(Cow::Owned(vec![u8::try_from(n).ok()?])))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn run<'a>(code: &'a [u8], args: &'a [Value<'a>]) -> Option<Value<'a>> {
+    let mut pc = code.strip_prefix(b"FP\x01")?;
+    let mut vm = Vm { args, budget: 4 * 1024 * 1024 };
+    let result = vm.eval(&mut pc, 64)?;
+    if pc.is_empty() { Some(result) } else { None }
+}
+'''
