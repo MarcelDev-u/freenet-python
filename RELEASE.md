@@ -1,12 +1,14 @@
 # Check a release
 
 Use a clean checkout and Python 3.10 or later. Run these commands in the
-project root. Choose a new output directory for each build.
+project root. Keep the environment outside the checkout so that Flake8
+checks only the project. Choose a new output directory for each build.
 
 ```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install '.[dev]'
+env_dir=$(mktemp -d)
+python3 -m venv "$env_dir"
+source "$env_dir/bin/activate"
+python -m pip install --prefer-binary '.[dev]'
 flake8
 python -m unittest discover
 out=$(mktemp -d)
