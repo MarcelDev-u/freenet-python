@@ -217,7 +217,7 @@ class Node(Transport):
 
                 prefix = bytearray()
                 remaining = None
-                stream = payloads(receive, self._max_size)
+                stream = payloads(receive, self._max_size, key)
                 async with aclosing(stream) as parts:
                     async for data in parts:
                         if remaining is None:
