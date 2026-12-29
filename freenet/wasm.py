@@ -1,0 +1,161 @@
+"""Create and build trusted Rust projects for Freenet."""
+
+import json
+from pathlib import Path
+import subprocess
+
+
+_CONTRACT = """use freenet_stdlib::prelude::*;
+
+struct Flags;
+
+fn valid(data: &[u8]) -> bool {
+    data.len() == 256 && data.iter().all(|&b| b <= 1)
+}
+
+#[contract]
+impl ContractInterface for Flags {
+    fn validate_state(
+        _: Parameters<'static>, state: State<'static>,
+        _: RelatedContracts<'static>,
+    ) -> Result<ValidateResult, ContractError> {
+        Ok(if valid(&state) {
+            ValidateResult::Valid
+        } else {
+            ValidateResult::Invalid
+        })
+    }
+
+    fn update_state(
+        _: Parameters<'static>, state: State<'static>,
+        updates: Vec<UpdateData<'static>>,
+    ) -> Result<UpdateModification<'static>, ContractError> {
+        if !valid(&state) {
+            return Err(ContractError::InvalidState);
+        }
+        let mut flags = state.into_bytes();
+        for change in updates {
+            match change {
+                UpdateData::Delta(indices) => {
+                    for &index in indices.iter() {
+                        flags[index as usize] = 1;
+                    }
+                }
+                UpdateData::State(data)
+                | UpdateData::StateAndDelta { state: data, .. }
+                    if valid(&data) => {
+                    for (dst, src) in flags.iter_mut().zip(data.iter()) {
+                        *dst |= *src;
+                    }
+                }
+                _ => return Err(ContractError::InvalidUpdate),
+            }
+        }
+        Ok(UpdateModification::valid(State::from(flags)))
+    }
+
+    fn summarize_state(
+        _: Parameters<'static>, state: State<'static>,
+    ) -> Result<StateSummary<'static>, ContractError> {
+        if !valid(&state) {
+            return Err(ContractError::InvalidState);
+        }
+        let mut bits = vec![0u8; 32];
+        for (i, flag) in state.iter().enumerate() {
+            bits[i / 8] |= flag << (i % 8);
+        }
+        Ok(StateSummary::from(bits))
+    }
+
+    fn get_state_delta(
+        _: Parameters<'static>, state: State<'static>,
+        summary: StateSummary<'static>,
+    ) -> Result<StateDelta<'static>, ContractError> {
+        if !valid(&state) {
+            return Err(ContractError::InvalidState);
+        }
+        let mut missing = Vec::new();
+        for (i, &flag) in state.iter().enumerate() {
+            let byte = summary.get(i / 8).copied().unwrap_or(0);
+            if flag == 1 && byte & (1 << (i % 8)) == 0 {
+                missing.push(i as u8);
+            }
+        }
+        Ok(StateDelta::from(missing))
+    }
+}
+"""
+
+_DELEGATE = """use freenet_stdlib::prelude::*;
+
+struct Echo;
+
+#[delegate]
+impl DelegateInterface for Echo {
+    fn process(
+        _: &mut DelegateCtx, _: Parameters<'static>,
+        _: Option<MessageOrigin>, message: InboundDelegateMsg,
+    ) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
+        match message {
+            InboundDelegateMsg::ApplicationMessage(msg) => {
+                Ok(vec![msg.processed(true).into()])
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+}
+"""
+
+
+def create(directory: str | Path, kind: str = "contract") -> Path:
+    """Create an editable contract or delegate. Require a new directory."""
+    if kind not in ("contract", "delegate"):
+        raise ValueError("Select contract or delegate")
+    path = Path(directory)
+    path.mkdir(parents=True)
+    (path / "src").mkdir()
+    manifest = f"""[package]
+name = "sdk_{kind}"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["freenet-main-{kind}"]
+freenet-main-{kind} = []
+
+[dependencies]
+freenet-stdlib = {{ version = "=0.12.4", features = ["contract"] }}
+
+[workspace]
+"""
+    (path / "Cargo.toml").write_text(manifest, encoding="utf-8")
+    code = _CONTRACT if kind == "contract" else _DELEGATE
+    (path / "src/lib.rs").write_text(code, encoding="utf-8")
+    (path / ".gitignore").write_text("/target/\n", encoding="utf-8")
+    return path
+
+
+def build(directory: str | Path, *, locked: bool = False) -> bytes:
+    """Run Cargo in a trusted project and return its WASM module."""
+    args = ["cargo", "build", "--release", "--lib", "--target",
+            "wasm32-unknown-unknown",
+            "--message-format=json-render-diagnostics"]
+    if locked:
+        args.append("--locked")
+    result = subprocess.run(args, cwd=directory, check=True,
+                            stdout=subprocess.PIPE, text=True)
+    paths = set()
+    for line in result.stdout.splitlines():
+        item = json.loads(line)
+        if item.get("reason") == "compiler-artifact":
+            paths.update(Path(p) for p in item["filenames"]
+                         if p.endswith(".wasm"))
+    if len(paths) != 1:
+        raise ValueError("Expected one WASM module")
+    code = paths.pop().read_bytes()
+    if not code.startswith(b"\0asm\x01\0\0\0"):
+        raise ValueError("Invalid WASM header")
+    return code
