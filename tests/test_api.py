@@ -8,6 +8,7 @@ from freenet import (
 )
 
 KEY = bytes(range(32))
+HASH = wire.code_hash(b"code")
 ADDRESS = wire.encode_key(KEY)
 ACK = Response("subscribe", KEY)
 
@@ -39,7 +40,7 @@ class Script(Client):
 class ApiTests(IsolatedAsyncioTestCase):
 
     async def test_raw(self):
-        client = Script(Response("get", KEY, b"old"),
+        client = Script(Response("get", KEY, b"old", code_hash=HASH),
                         Response("update", KEY, b"summary"),
                         Response("update", KEY))
         ref = client[ADDRESS]
@@ -48,8 +49,8 @@ class ApiTests(IsolatedAsyncioTestCase):
         self.assertEqual((await ref.write(b"new")).data, b"summary")
         await ref.delta(b"change")
         self.assertEqual(client.frames, [
-            wire.get(KEY), wire.update(KEY, b"new"),
-            wire.update(KEY, b"change", delta=True),
+            wire.get(KEY), wire.update(KEY, b"new", code_hash=HASH),
+            wire.update(KEY, b"change", code_hash=HASH, delta=True),
         ])
 
     async def test_raw_requires_bytes(self):
@@ -59,11 +60,13 @@ class ApiTests(IsolatedAsyncioTestCase):
         self.assertFalse(client.frames)
 
     async def test_custom_codec(self):
-        client = Script(Response("get", KEY, b"4"), Response("update", KEY))
+        client = Script(Response("get", KEY, b"4", code_hash=HASH),
+                        Response("update", KEY))
         codec = Codec(lambda value: str(value).encode(), int)
         ref = client.contract(KEY, codec)
         await ref.write(await ref.read() + 1)
-        self.assertEqual(client.frames[-1], wire.update(KEY, b"5"))
+        self.assertEqual(client.frames[-1],
+                         wire.update(KEY, b"5", code_hash=HASH))
 
     async def test_deploy(self):
         code, params = b"wasm", b"params"

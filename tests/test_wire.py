@@ -40,7 +40,8 @@ class WireTests(unittest.TestCase):
         self.assertEqual(frame, wire.put(b"test", b"state", b"params"))
 
     def test_requests(self):
-        for tag, frame in [(2, wire.update(KEY, b"data", delta=True)),
+        change = wire.update(KEY, b"data", code_hash=KEY, delta=True)
+        for tag, frame in [(2, change),
                            (3, wire.get(KEY, fetch_contract=True)),
                            (4, wire.subscribe(KEY, b"summary"))]:
             outer, request = wire._envelope(frame)
