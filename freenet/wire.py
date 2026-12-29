@@ -282,6 +282,19 @@ class _Table:
     def table(self, slot: int) -> "_Table":
         return _Table(self.buf, self.target(slot))
 
+    def tables(self, slot: int) -> Iterator["_Table"]:
+        """Read a vector of offsets to tables."""
+        start = self.target(slot)
+        count = _read(self.buf, start)
+        end = start + 4 + 4 * count
+        if end > len(self.buf):
+            raise ProtocolError("Incomplete table vector")
+        for pos in range(start + 4, end, 4):
+            target = pos + _read(self.buf, pos)
+            if target < end:
+                raise ProtocolError("Offset points inside the vector")
+            yield _Table(self.buf, target)
+
     def vector(self, slot: int) -> bytes:
         pos = self.target(slot)
         end = pos + 4 + _read(self.buf, pos)
@@ -364,6 +377,9 @@ def _envelope(frame: bytes) -> tuple[int, _Table]:
 def _response(kind: int, body: _Table) -> Response:
     if kind == 1:
         return _contract(body)
+    if kind == 2:
+        from .delegates import _decode
+        return _decode(body)
     if kind == 4:
         return Response("ok", data=body.vector(0))
     if kind == 5:
