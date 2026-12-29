@@ -55,6 +55,8 @@ class Subscriptions(unittest.IsolatedAsyncioTestCase):
                     await ws.send(self.initial)
                     for frame in self.events:
                         await ws.send(frame)
+                elif data == wire.subscribe(KEY):
+                    await ws.send(reply("subscribe"))
                 elif self.final is not None:
                     await ws.send(self.final)
         finally:
@@ -72,13 +74,15 @@ class Subscriptions(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(StopAsyncIteration):
                 await anext(sub)
         expected = wire.get(KEY, subscribe=True, blocking_subscribe=True)
-        self.assertEqual(self.requests, [[expected, wire.unsubscribe(KEY)]])
+        self.assertEqual(self.requests, [
+            [expected, wire.subscribe(KEY), wire.unsubscribe(KEY)]
+        ])
 
     async def test_put_and_subscribe(self):
         self.initial = reply("put")
         self.final = reply("unsubscribe", subscribed=False)
         async with self.client.put_and_subscribe(
-            b"test", b"s", parameters=b"params", blocking=False,
+            b"test", b"s", parameters=b"params", blocking=False, confirm=False,
             related={bytes(32): b"other"},
         ) as sub:
             self.assertEqual(sub.initial.key, KEY)
@@ -106,6 +110,14 @@ class Subscriptions(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.TimeoutError):
                 await sub.unsubscribe()
             await asyncio.wait_for(self.closed.wait(), 1)
+
+    async def test_early_updates_are_bounded(self):
+        self.initial = reply("get")
+        self.events = [reply("notification")] * 65
+        with self.assertRaisesRegex(wire.ProtocolError, "early updates"):
+            async with self.client.get_and_subscribe(KEY):
+                self.fail("Too many notifications accepted")
+        await asyncio.wait_for(self.closed.wait(), 1)
 
     async def test_unexpected_initial(self):
         self.initial = reply("get", key=bytes(32))
