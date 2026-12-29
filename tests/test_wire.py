@@ -50,6 +50,26 @@ class WireTests(unittest.TestCase):
         tag, body = wire._envelope(wire.authenticate("token"))
         self.assertEqual((tag, body.vector(0)), (4, b"token"))
 
+    def test_fetched_contract(self):
+        code = b"wasm"
+        instance = wire.contract_id(code)
+        digest = wire.blake3(code).digest()
+
+        def reply(key=instance, code_hash=digest, key_hash=digest):
+            b = wire._Request(512)
+            inner = b.key(key, b.CreateByteVector(key_hash))
+            data = b.table(b.CreateByteVector(code),
+                           b.CreateByteVector(code_hash))
+            wasm = b.table(data, b.CreateByteVector(b""), inner)
+            body = b.table(b.key(instance), b.union(1, wasm),
+                           b.CreateByteVector(b"state"))
+            return b.contract(1, body)
+
+        self.assertEqual(wire.decode(reply()).code, code)
+        for frame in (reply(KEY), reply(code_hash=KEY), reply(key_hash=KEY)):
+            with self.assertRaises(wire.ProtocolError):
+                wire.decode(frame)
+
     def test_notification(self):
         b = wire._Request(256)
         pair = b.table(b.CreateByteVector(b"state"),

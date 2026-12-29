@@ -249,10 +249,19 @@ def _contract(wrapper: _Table) -> Response:
         if container.scalar(0) != 1:
             raise ProtocolError("Unknown contract type")
         wasm = container.table(1)
-        code = wasm.table(0).vector(0)
+        data = wasm.table(0)
+        code = data.vector(0)
+        digest = blake3(code).digest()
         params = wasm.vector(1)
-        if contract_id(code, params) != key:
+        inner = wasm.table(2)
+        if (inner.table(0).instance() != key
+                or _instance(digest, params) != key):
             raise ProtocolError("Contract ID does not match the code")
+        if data.vector(1) != digest:
+            raise ProtocolError("Invalid contract code hash")
+        for contract_key in (inner, value.table(0)):
+            if contract_key.field(1) and contract_key.vector(1) != digest:
+                raise ProtocolError("Invalid key code hash")
         return Response("get", key, state, code=code, parameters=params)
     if kind == 2:
         return Response("put", key)
