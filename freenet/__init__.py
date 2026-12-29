@@ -7,6 +7,8 @@ from .delegates import (
     ApplicationMessage, ContextUpdated, Delegate, DelegateKey,
     DelegateResponse, RequestUserInput, UserInputResponse,
 )
+from .errors import ContractError, DelegateError, NativeError, RequestError
+from .node import Diagnostics, Node
 from .transport import Transport, TransportError
 from .wire import (
     ContractNotFound, NodeError, ProtocolError, Response, contract_id,
@@ -20,5 +22,6 @@ __all__ = [
     "Client", "Codec", "Contract", "ContractNotFound", "DeltaError",
     "JSON", "NodeError", "ProtocolError", "RAW", "Response", "TEXT",
     "Subscription", "Transport", "TransportError", "contract_id", "decode_key",
-    "encode_key",
+    "ContractError", "DelegateError", "Diagnostics", "NativeError", "Node",
+    "RequestError", "encode_key",
 ]

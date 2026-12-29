@@ -148,7 +148,7 @@ def build(directory: str | Path, *, locked: bool = False) -> bytes:
         args.append("--locked")
     result = subprocess.run(args, cwd=directory, check=True,
                             stdout=subprocess.PIPE, text=True)
-    paths = set()
+    paths: set[Path] = set()
     for line in result.stdout.splitlines():
         item = json.loads(line)
         if item.get("reason") == "compiler-artifact":
