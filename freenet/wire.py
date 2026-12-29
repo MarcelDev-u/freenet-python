@@ -48,6 +48,7 @@ class Response:
     code: bytes | None = None
     parameters: bytes | None = None
     extra_delta: bytes | None = None
+    was_subscribed: bool | None = None
 
 
 def decode_key(key: Key) -> bytes:
@@ -77,11 +78,19 @@ def contract_id(code: bytes, parameters: bytes = b"") -> bytes:
 
 
 class _Request(Builder):
-    def table(self, *offsets: int) -> int:
-        self.StartObject(len(offsets))
+    def tables(self, offsets: list[int]) -> int:
+        self.StartVector(4, len(offsets), 4)
+        for offset in reversed(offsets):
+            self.PrependUOffsetTRelative(offset)
+        return self.EndVector()
+
+    def table(self, *offsets: int, flags: tuple[bool, ...] = ()) -> int:
+        self.StartObject(len(offsets) + len(flags))
         for index, offset in enumerate(offsets):
             if offset:
                 self.PrependUOffsetTRelativeSlot(index, offset, 0)
+        for index, flag in enumerate(flags, start=len(offsets)):
+            self.PrependBoolSlot(index, flag, False)
         return self.EndObject()
 
     def union(self, tag: int, value: int) -> int:
@@ -102,22 +111,32 @@ class _Request(Builder):
         return self.finish(1, self.union(tag, value))
 
 
-def get(key: Key, *, fetch_contract: bool = False) -> bytes:
+def _flags(subscribe: bool, blocking: bool) -> tuple[bool, bool]:
+    if blocking and not subscribe:
+        raise ValueError("A blocking subscription requires subscribe=True")
+    return subscribe, blocking
+
+
+def get(key: Key, *, fetch_contract: bool = False, subscribe: bool = False,
+        blocking_subscribe: bool = False) -> bytes:
+    flags = (fetch_contract, *_flags(subscribe, blocking_subscribe))
     b = _Request(256)
-    offset = b.key(key)
-    b.StartObject(4)
-    b.PrependUOffsetTRelativeSlot(0, offset, 0)
-    b.PrependBoolSlot(1, fetch_contract, False)
-    return b.contract(3, b.EndObject())
+    return b.contract(3, b.table(b.key(key), flags=flags))
 
 
-def put(code: bytes, state: bytes, parameters: bytes = b"") -> bytes:
-    return put_request(code, state, parameters)[1]
+def put(code: bytes, state: bytes, parameters: bytes = b"", *,
+        subscribe: bool = False,
+        blocking_subscribe: bool = False) -> bytes:
+    return put_request(code, state, parameters,
+                       subscribe=subscribe,
+                       blocking_subscribe=blocking_subscribe)[1]
 
 
-def put_request(code: bytes, state: bytes,
-                parameters: bytes = b"") -> tuple[bytes, bytes]:
+def put_request(code: bytes, state: bytes, parameters: bytes = b"", *,
+                subscribe: bool = False,
+                blocking_subscribe: bool = False) -> tuple[bytes, bytes]:
     """Return the instance ID and the request. Hash the code once."""
+    flags = _flags(subscribe, blocking_subscribe)
     b = _Request(len(code) + len(state) + len(parameters) + 512)
     digest = blake3(code).digest()
     code_hash = b.CreateByteVector(digest)
@@ -126,9 +145,9 @@ def put_request(code: bytes, state: bytes,
     key = b.key(instance, code_hash)
     wasm = b.table(data, b.CreateByteVector(parameters), key)
     container = b.union(1, wasm)
-    b.StartVector(4, 0, 4)
-    related = b.table(b.EndVector())
-    body = b.table(container, b.CreateByteVector(state), related)
+    contracts = b.table(b.tables([]))
+    body = b.table(container, b.CreateByteVector(state), contracts,
+                   flags=flags)
     return instance, b.contract(1, body)
 
 
@@ -142,6 +161,11 @@ def update(key: Key, data: bytes, *, delta: bool = False) -> bytes:
 def subscribe(key: Key, summary: bytes = b"") -> bytes:
     b = _Request(len(summary) + 256)
     return b.contract(4, b.table(b.key(key), b.CreateByteVector(summary)))
+
+
+def unsubscribe(key: Key) -> bytes:
+    b = _Request(256)
+    return b.contract(5, b.table(b.key(key)))
 
 
 def authenticate(token: str) -> bytes:
@@ -238,6 +262,9 @@ class _Table:
 def _contract(wrapper: _Table) -> Response:
     kind = wrapper.scalar(0)
     value = wrapper.table(1)
+    if kind == 7:
+        return Response("unsubscribe", value.table(0).instance(),
+                        was_subscribed=bool(value.scalar(1)))
     if kind == 5:
         raise ContractNotFound(value.table(0).instance())
     key = value.table(0).table(0).instance()
