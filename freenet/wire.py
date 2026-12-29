@@ -4,7 +4,7 @@ Field positions follow freenet/freenet-stdlib schemas/flatbuffers
 at 7c313830. Union tags start at one. Zero means no value.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from secrets import randbits
 from struct import Struct
@@ -16,6 +16,7 @@ from flatbuffers import Builder
 
 
 Key = bytes | str
+Related = Mapping[Key, bytes] | Mapping[bytes, bytes] | Mapping[str, bytes]
 CHUNK_SIZE = 256 * 1024
 CHUNK_THRESHOLD = 2 * CHUNK_SIZE
 MAX_CHUNKS = 256
@@ -48,6 +49,7 @@ class Response:
     code: bytes | None = None
     parameters: bytes | None = None
     extra_delta: bytes | None = None
+    related_to: bytes | None = None
     was_subscribed: bool | None = None
 
 
@@ -125,19 +127,35 @@ def get(key: Key, *, fetch_contract: bool = False, subscribe: bool = False,
 
 
 def put(code: bytes, state: bytes, parameters: bytes = b"", *,
-        subscribe: bool = False,
+        related: Related | None = None, subscribe: bool = False,
         blocking_subscribe: bool = False) -> bytes:
-    return put_request(code, state, parameters,
+    return put_request(code, state, parameters, related=related,
                        subscribe=subscribe,
                        blocking_subscribe=blocking_subscribe)[1]
 
 
+def _states(related: Related | None) -> dict[bytes, bytes]:
+    states: dict[bytes, bytes] = {}
+    if related is None:
+        return states
+    for key, state in related.items():
+        instance = decode_key(key)
+        if instance in states:
+            raise ValueError("Duplicate related contract ID")
+        if not isinstance(state, bytes):
+            raise TypeError("Related state must be bytes")
+        states[instance] = state
+    return states
+
+
 def put_request(code: bytes, state: bytes, parameters: bytes = b"", *,
-                subscribe: bool = False,
+                related: Related | None = None, subscribe: bool = False,
                 blocking_subscribe: bool = False) -> tuple[bytes, bytes]:
     """Return the instance ID and the request. Hash the code once."""
     flags = _flags(subscribe, blocking_subscribe)
-    b = _Request(len(code) + len(state) + len(parameters) + 512)
+    states = _states(related)
+    size = sum(len(data) + 96 for data in states.values())
+    b = _Request(len(code) + len(state) + len(parameters) + size + 512)
     digest = blake3(code).digest()
     code_hash = b.CreateByteVector(digest)
     data = b.table(b.CreateByteVector(code), code_hash)
@@ -145,16 +163,35 @@ def put_request(code: bytes, state: bytes, parameters: bytes = b"", *,
     key = b.key(instance, code_hash)
     wasm = b.table(data, b.CreateByteVector(parameters), key)
     container = b.union(1, wasm)
-    contracts = b.table(b.tables([]))
+    offsets = []
+    for address, raw in states.items():
+        ident = b.table(b.CreateByteVector(address))
+        offsets.append(b.table(ident, b.CreateByteVector(raw)))
+    contracts = b.table(b.tables(offsets))
     body = b.table(container, b.CreateByteVector(state), contracts,
                    flags=flags)
     return instance, b.contract(1, body)
 
 
-def update(key: Key, data: bytes, *, delta: bool = False) -> bytes:
-    b = _Request(len(data) + 256)
-    value = b.table(b.CreateByteVector(data))
-    change = b.union(2 if delta else 1, value)
+def update(key: Key, data: bytes, *, delta: bool = False,
+           extra_delta: bytes | None = None,
+           related_to: Key | None = None) -> bytes:
+    """Encode a state, a delta, or both for a contract or a dependency."""
+    if delta and extra_delta is not None:
+        raise ValueError("A delta cannot have an extra delta")
+    size = len(data) + (len(extra_delta) if extra_delta is not None else 0)
+    b = _Request(size + 256)
+    offsets = []
+    tag = 2 if delta else 1
+    if extra_delta is not None:
+        tag = 3
+    if related_to is not None:
+        offsets.append(b.table(b.CreateByteVector(decode_key(related_to))))
+        tag += 3
+    offsets.append(b.CreateByteVector(data))
+    if extra_delta is not None:
+        offsets.append(b.CreateByteVector(extra_delta))
+    change = b.union(tag, b.table(*offsets))
     return b.contract(2, b.table(b.key(key), change))
 
 
@@ -295,12 +332,16 @@ def _contract(wrapper: _Table) -> Response:
     if kind == 3:
         update = value.table(1)
         tag = update.scalar(0)
-        if tag not in (1, 2, 3):
+        if not 1 <= tag <= 6:
             raise ProtocolError("Unsupported update type")
         change = update.table(1)
-        extra = change.vector(1) if tag == 3 else None
-        return Response("notification", key, change.vector(0), tag == 2,
-                        extra_delta=extra)
+        # A related update has an instance ID before the data.
+        slot = 1 if tag > 3 else 0
+        related = change.table(0).instance() if slot else None
+        extra = change.vector(slot + 1) if tag in (3, 6) else None
+        return Response("notification", key, change.vector(slot),
+                        delta=tag in (2, 5), extra_delta=extra,
+                        related_to=related)
     if kind == 4:
         return Response("update", key, value.vector(1))
     if kind == 6:
