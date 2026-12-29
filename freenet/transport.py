@@ -63,6 +63,21 @@ async def _receive(ws: ClientConnection,
             return response
 
 
+def _is_subscription(frame: bytes) -> bool:
+    # Combined GET and PUT replies have no flag for the new subscription.
+    try:
+        tag, request = wire._envelope(frame)
+        if tag != 1:
+            return False
+        kind = request.scalar(0)
+        if kind in (1, 3):
+            slot = 3 if kind == 1 else 2
+            return bool(request.table(1).scalar(slot))
+        return kind in (4, 5)
+    except wire.ProtocolError:
+        return False
+
+
 class Transport:
     """Use one event loop per transport. Open connections on demand.
 
@@ -143,6 +158,8 @@ class Transport:
         check: Callable[[wire.Response], None] | None = None,
     ) -> wire.Response:
         """Send a single request. Discard the socket if validation fails."""
+        if _is_subscription(frame):
+            raise wire.ProtocolError("Subscriptions need a dedicated socket")
         async with deadline(self._timeout), self._slots:
             ws = await self._borrow()
             try:
