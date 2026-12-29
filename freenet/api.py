@@ -9,6 +9,7 @@ from functools import cached_property
 from typing import Any, AsyncGenerator, Callable, Generic, TypeVar, overload
 
 from . import wire
+from .subscriptions import Subscriptions
 from .delegates import Delegates
 
 T = TypeVar("T")
@@ -59,7 +60,7 @@ def _check(response: wire.Response, kind: str, key: bytes) -> None:
         raise wire.ProtocolError("The response has a different contract key.")
 
 
-class Client(Delegates):
+class Client(Delegates, Subscriptions):
     """Send contract operations through a Freenet node."""
 
     @cached_property
