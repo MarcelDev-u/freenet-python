@@ -147,3 +147,7 @@ This checks deployment, code retrieval, deltas, notifications, explicit
 removal of subscriptions, native state reads and delegate messages.
 It does not test propagation between peers. Local mode can reject node
 diagnostics. See `check.yml.example` for fixture generation commands.
+
+## Development
+
+The author used OpenAI Codex to help write, test, and review this SDK.
