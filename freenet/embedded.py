@@ -7,7 +7,7 @@ from struct import pack
 from . import _hooks, wasm
 
 
-_HOOKS = {
+_HOOKS: dict[str, dict[str, tuple[str, ...]]] = {
     "contract": {
         "validate": ("state",),
         "update": ("state", "data", "delta"),
@@ -127,7 +127,7 @@ def _compile(source: str, kind: str) -> dict[str, bytes]:
     if sum(1 for _ in ast.walk(tree)) > 512:
         raise ValueError("The program exceeds 512 syntax nodes")
     hooks = _HOOKS[kind]
-    result = {}
+    result: dict[str, bytes] = {}
     for fn in tree.body:
         if not isinstance(fn, ast.FunctionDef) or fn.name not in hooks:
             raise ValueError("Only hook definitions are allowed")
