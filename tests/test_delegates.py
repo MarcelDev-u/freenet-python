@@ -40,6 +40,16 @@ class DelegateResponses(unittest.TestCase):
         expected = d.UserInputResponse(0x81234567, b"\x0e", b"x")
         self.assertEqual(answer, expected)
 
+    def test_optional_prompt_and_answer_data(self):
+        b = wire._Request(256)
+        choices = b.tables([b.table()])
+        prompt = b.table(0, 0, choices)
+        values = b.tables([b.union(2, prompt)])
+        key = b.table(b.CreateByteVector(KEY.instance),
+                      b.CreateByteVector(KEY.code_hash))
+        reply = wire.decode(b.finish(2, b.table(key, values)))
+        self.assertEqual(reply.values, (d.RequestUserInput(0, b"", (b"",)),))
+
     def test_invalid_frame(self):
         _, body = wire._envelope(FRAME)
         vector = body.target(1)

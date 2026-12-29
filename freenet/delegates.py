@@ -87,9 +87,10 @@ def _outbound(msg: wire._Table) -> Outbound:
         return ApplicationMessage(data.vector(0), data.vector(1),
                                   bool(data.scalar(2)))
     if tag == 2:
-        choices = tuple(item.vector(0) for item in data.tables(2))
-        return RequestUserInput(data.scalar(0, wire._U32), data.vector(1),
-                                choices)
+        choices = tuple(item.vector(0) if item.field(0) else b""
+                        for item in data.tables(2))
+        prompt = data.vector(1) if data.field(1) else b""
+        return RequestUserInput(data.scalar(0, wire._U32), prompt, choices)
     if tag == 3:
         return ContextUpdated(data.vector(0))
     raise wire.ProtocolError("Unknown delegate message.")
