@@ -1,6 +1,6 @@
 # Build a contract or delegate
 
-Install Rust with Cargo. Add the target with
+To compile a module, install Rust with Cargo. Add the target with
 `rustup target add wasm32-unknown-unknown`. Build only trusted projects.
 Cargo can run build scripts and procedural macros on your machine.
 
@@ -12,7 +12,7 @@ code = wasm.build(project)
 echo = wasm.build(wasm.create("echo", "delegate"))
 ```
 
-Each new directory contains an independent Rust crate. Edit `src/lib.rs`
+The default backend is `rust`. Each directory contains a Rust crate. Edit `src/lib.rs`
 to change its behavior. Use the Freenet standard library for typed state,
 composition, host calls and delegate capabilities. The templates use
 freenet-stdlib 0.12.4. Keep Cargo.lock after the first build. Use
@@ -32,5 +32,98 @@ async def exercise(client, code):
     return (await flags.read())[42]
 ```
 
-The Python functions generate and compile Rust. They do not translate
-Python code into WASM.
+## Choose a Python backend
+
+Supply Python source text to create a project with a Python entry point.
+The `static` backend translates a supported subset of Python to Rust.
+The `embedded` backend runs an expression interpreter in the WASM module.
+Both backends use Cargo. Neither provides the full Python standard library.
+The Python SDK can use an existing module without a Rust installation.
+
+```python
+from freenet import wasm
+
+source = 'def process(message): return b"echo:" + message'
+project = wasm.create("python-echo", "delegate", backend="static",
+                      source=source)
+code = wasm.build(project, profile="size")
+```
+
+Use a new directory and `backend="embedded"` for the interpreter.
+Edit `contract.py` or `delegate.py` in the project directory.
+Keep the `.freenet-backend` file with the source. It selects the backend
+on subsequent builds. Each build regenerates the module from the Python
+source. A source error stops the build before Cargo starts.
+
+## Choose a build profile
+
+Use the same profile names for all backends. The SDK supplies Cargo
+options for each build. It does not edit `Cargo.toml`.
+
+| Profile | Use | Cargo settings |
+| --- | --- | --- |
+| `release` | Default build | Standard `--release` |
+| `dev` | Short edit and test cycles | Development profile without debug information |
+| `size` | Small modules | Optimization level `z` |
+| `speed` | Throughput | Optimization level `3` |
+
+The `dev`, `size` and `speed` profiles strip symbols. Both `size` and
+`speed` use link-time optimization and one code generation unit. These
+settings can increase build time. Measure size and runtime for your
+project. Development builds can have different overflow checks.
+
+```python
+from freenet import wasm
+
+for profile in ("dev", "release", "size", "speed"):
+    module = wasm.build("flags", profile=profile, locked=True)
+    print(profile, len(module))
+```
+
+Build once to create `Cargo.lock` before you use `locked=True`.
+A change to the compiled bytes changes the contract key for the same
+parameters. Select the profile before you publish the contract.
+
+## Start from the command line
+
+If the Freenet node also uses the command `freenet`, use
+`python -m freenet` for the SDK. Select the Python environment that
+contains the SDK.
+
+| Goal | Backend | What runs on the node |
+| --- | --- | --- |
+| Compile typed expressions and local variables | [static](static.md) | The compiled hook code |
+| Limit expression depth and track byte allocations | [embedded](embedded.md) | A small interpreter with fixed bytecode |
+| Use related states or delegate host calls | rust (default) | Your Rust implementation |
+
+Use the same Python source for both routes if each hook has one return
+expression and uses only syntax common to both. Neither route supports
+imports or arbitrary Python packages. The interpreter cannot load new
+code after deployment.
+
+Create a one-byte register. An update keeps the greater of the two bytes.
+Use a new directory for each project and a new file for each output.
+
+```sh
+freenet init maximum --backend static
+freenet build maximum --profile size -o maximum.wasm
+freenet init other --backend embedded --source maximum/contract.py
+freenet build other --profile size -o other.wasm
+```
+
+The second project has its own copy of the source. Edit
+`other/contract.py` and use `--locked` to keep the Cargo dependencies fixed.
+Use the following commands to create a delegate that adds the prefix
+`echo:` to each application message.
+
+```sh
+freenet build other --locked --profile size -o next.wasm
+freenet init echo --kind delegate --backend embedded
+freenet build echo -o echo.wasm
+```
+
+To test both Python routes, start a disposable local node. From the
+repository root, run `python -m tests.live_builds --port 18759`. Replace
+18759 with the WebSocket port of the node. The test publishes two
+contracts and checks updates and delegate replies. It removes the
+delegates. The contracts stay in the local data store.

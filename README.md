@@ -21,10 +21,11 @@ It also supports the native query and stream formats of freenet-stdlib
 | Inspect a node | `docs/node.md` |
 | Send native bincode messages | `docs/native.md` |
 | Handle native node errors | `docs/errors.md` |
-| Build Rust modules from Python | `docs/wasm.md` |
+| Build Python or Rust contracts and delegates | `docs/wasm.md` |
 
-Use Python for client code and build automation. Edit the generated Rust
-source for contract validation, merge logic and private delegate logic.
+Use `freenet init maximum --backend static` to create a Python contract.
+Run `freenet build maximum --profile size -o maximum.wasm` to compile it.
+Both Python backends support a subset of Python and need Rust to build.
 Rust is optional if you already have compiled modules.
 
 The low-level `wire.update` function now requires `code_hash`. Use

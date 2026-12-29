@@ -1,8 +1,14 @@
 """Create and build trusted Rust projects for Freenet."""
 
+from importlib import import_module
 import json
 from pathlib import Path
 import subprocess
+from typing import Literal
+
+
+Backend = Literal["rust", "static", "embedded"]
+Profile = Literal["release", "dev", "size", "speed"]
 
 
 _CONTRACT = """use freenet_stdlib::prelude::*;
@@ -107,10 +113,25 @@ impl DelegateInterface for Echo {
 """
 
 
-def create(directory: str | Path, kind: str = "contract") -> Path:
+def _backend(name: str):
+    if name not in ("static", "embedded"):
+        raise ValueError("Select static or embedded for Python source")
+    return import_module(f".{name}", __package__)
+
+
+def create(directory: str | Path, kind: str = "contract", *,
+           backend: Backend = "rust", source: str | None = None) -> Path:
     """Create an editable contract or delegate. Require a new directory."""
     if kind not in ("contract", "delegate"):
         raise ValueError("Select contract or delegate")
+    if backend != "rust":
+        if backend not in ("static", "embedded"):
+            raise ValueError("Select rust, static or embedded")
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("Supply Python source text")
+        return _backend(backend).create(directory, source, kind)
+    if source is not None:
+        raise ValueError("Select static or embedded for Python source")
     path = Path(directory)
     path.mkdir(parents=True)
     (path / "src").mkdir()
@@ -139,9 +160,33 @@ freenet-stdlib = {{ version = "=0.12.4", features = ["contract"] }}
     return path
 
 
-def build(directory: str | Path, *, locked: bool = False) -> bytes:
+def _profile_args(profile: Profile) -> list[str]:
+    if profile == "release":
+        return ["--release"]
+    if profile == "dev":
+        return ["--profile", "dev", "--config", "profile.dev.debug=false",
+                "--config", 'profile.dev.strip="symbols"']
+    if profile not in ("size", "speed"):
+        raise ValueError("Select release, dev, size or speed")
+    name = f"freenet-{profile}"
+    args = ["--profile", name]
+    level = '"z"' if profile == "size" else "3"
+    for setting in ('inherits="release"', 'strip="symbols"', "lto=true",
+                    "codegen-units=1", f"opt-level={level}"):
+        args.extend(["--config", f"profile.{name}.{setting}"])
+    return args
+
+
+def build(directory: str | Path, *, locked: bool = False,
+          profile: Profile = "release") -> bytes:
     """Run Cargo in a trusted project and return its WASM module."""
-    args = ["cargo", "build", "--release", "--lib", "--target",
+    options = _profile_args(profile)
+    path = Path(directory)
+    marker = path / ".freenet-backend"
+    if marker.exists():
+        name = marker.read_text(encoding="utf-8").strip()
+        _backend(name).prepare(path)
+    args = ["cargo", "build", *options, "--lib", "--target",
             "wasm32-unknown-unknown",
             "--message-format=json-render-diagnostics"]
     if locked:
