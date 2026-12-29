@@ -63,10 +63,13 @@ async def _receive(ws: ClientConnection,
             return response
 
 
-def _is_subscription(frame: bytes) -> bool:
+def _requires_stream(frame: bytes) -> bool:
     # Combined GET and PUT replies have no flag for the new subscription.
     try:
         tag, request = wire._envelope(frame)
+        if tag == 2:
+            # Delegate messages can cause later replies on this socket.
+            return request.scalar(0) == 1
         if tag != 1:
             return False
         kind = request.scalar(0)
@@ -158,8 +161,8 @@ class Transport:
         check: Callable[[wire.Response], None] | None = None,
     ) -> wire.Response:
         """Send a single request. Discard the socket if validation fails."""
-        if _is_subscription(frame):
-            raise wire.ProtocolError("Subscriptions need a dedicated socket")
+        if _requires_stream(frame):
+            raise wire.ProtocolError("Use stream for this request")
         async with deadline(self._timeout), self._slots:
             ws = await self._borrow()
             try:

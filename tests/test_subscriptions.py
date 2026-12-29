@@ -6,7 +6,7 @@ import unittest
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosedOK
 
-from freenet import Client, Subscription, wire
+from freenet import Client, Subscription, delegates, wire
 
 
 KEY = wire.contract_id(b"test", b"params")
@@ -153,6 +153,12 @@ class Subscriptions(unittest.IsolatedAsyncioTestCase):
                       wire.put(b"test", b"s", subscribe=True)):
             with self.assertRaises(wire.ProtocolError):
                 await self.client.request(frame)
+        self.assertEqual(self.requests, [])
+
+    async def test_pool_excludes_delegate_messages(self):
+        key, _ = delegates.register_request(b"test")
+        with self.assertRaises(wire.ProtocolError):
+            await self.client.request(delegates.messages(key, b"hello"))
         self.assertEqual(self.requests, [])
 
     def test_wire_flags(self):
