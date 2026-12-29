@@ -1,0 +1,360 @@
+"""Encode client requests and read host responses.
+
+Field positions follow freenet/freenet-stdlib schemas/flatbuffers
+at 7c313830. Union tags start at one. Zero means no value.
+"""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from secrets import randbits
+from struct import Struct
+from time import monotonic
+
+import base58
+from blake3 import blake3
+from flatbuffers import Builder
+
+
+Key = bytes | str
+CHUNK_SIZE = 256 * 1024
+CHUNK_THRESHOLD = 2 * CHUNK_SIZE
+MAX_CHUNKS = 256
+
+
+class ProtocolError(Exception):
+    """The message does not follow the protocol."""
+
+
+class NodeError(Exception):
+    """The node rejected the request."""
+
+
+class ContractNotFound(NodeError):
+    """The node could not find the contract."""
+
+    def __init__(self, key: bytes):
+        self.key = key
+        super().__init__(encode_key(key))
+
+
+@dataclass(frozen=True, slots=True)
+class Response:
+    """Data contains a state, a delta, a summary, or a message."""
+
+    kind: str
+    key: bytes | None = None
+    data: bytes = b""
+    delta: bool = False
+    code: bytes | None = None
+    parameters: bytes | None = None
+    extra_delta: bytes | None = None
+
+
+def decode_key(key: Key) -> bytes:
+    """Accept a raw instance ID or its Base58 form."""
+    if isinstance(key, str):
+        if not 32 <= len(key) <= 44 or key.strip() != key:
+            raise ValueError("Invalid Base58 key")
+        key = base58.b58decode(key)
+    if not isinstance(key, bytes) or len(key) != 32:
+        raise ValueError("Expected a 32-byte instance ID")
+    return key
+
+
+def encode_key(key: bytes) -> str:
+    return base58.b58encode(decode_key(key)).decode("ascii")
+
+
+def _instance(code_hash: bytes, parameters: bytes) -> bytes:
+    digest = blake3(code_hash)
+    digest.update(parameters)
+    return digest.digest()
+
+
+def contract_id(code: bytes, parameters: bytes = b"") -> bytes:
+    """Calculate the instance ID from the WASM bytes and parameters."""
+    return _instance(blake3(code).digest(), parameters)
+
+
+class _Request(Builder):
+    def table(self, *offsets: int) -> int:
+        self.StartObject(len(offsets))
+        for index, offset in enumerate(offsets):
+            if offset:
+                self.PrependUOffsetTRelativeSlot(index, offset, 0)
+        return self.EndObject()
+
+    def union(self, tag: int, value: int) -> int:
+        self.StartObject(2)
+        self.PrependUint8Slot(0, tag, 0)
+        self.PrependUOffsetTRelativeSlot(1, value, 0)
+        return self.EndObject()
+
+    def key(self, key: Key, code_hash: int = 0) -> int:
+        instance = self.table(self.CreateByteVector(decode_key(key)))
+        return self.table(instance, code_hash)
+
+    def finish(self, tag: int, value: int) -> bytes:
+        self.Finish(self.union(tag, value))
+        return bytes(memoryview(self.Bytes)[self.Head():])
+
+    def contract(self, tag: int, value: int) -> bytes:
+        return self.finish(1, self.union(tag, value))
+
+
+def get(key: Key, *, fetch_contract: bool = False) -> bytes:
+    b = _Request(256)
+    offset = b.key(key)
+    b.StartObject(4)
+    b.PrependUOffsetTRelativeSlot(0, offset, 0)
+    b.PrependBoolSlot(1, fetch_contract, False)
+    return b.contract(3, b.EndObject())
+
+
+def put(code: bytes, state: bytes, parameters: bytes = b"") -> bytes:
+    return put_request(code, state, parameters)[1]
+
+
+def put_request(code: bytes, state: bytes,
+                parameters: bytes = b"") -> tuple[bytes, bytes]:
+    """Return the instance ID and the request. Hash the code once."""
+    b = _Request(len(code) + len(state) + len(parameters) + 512)
+    digest = blake3(code).digest()
+    code_hash = b.CreateByteVector(digest)
+    data = b.table(b.CreateByteVector(code), code_hash)
+    instance = _instance(digest, parameters)
+    key = b.key(instance, code_hash)
+    wasm = b.table(data, b.CreateByteVector(parameters), key)
+    container = b.union(1, wasm)
+    b.StartVector(4, 0, 4)
+    related = b.table(b.EndVector())
+    body = b.table(container, b.CreateByteVector(state), related)
+    return instance, b.contract(1, body)
+
+
+def update(key: Key, data: bytes, *, delta: bool = False) -> bytes:
+    b = _Request(len(data) + 256)
+    value = b.table(b.CreateByteVector(data))
+    change = b.union(2 if delta else 1, value)
+    return b.contract(2, b.table(b.key(key), change))
+
+
+def subscribe(key: Key, summary: bytes = b"") -> bytes:
+    b = _Request(len(summary) + 256)
+    return b.contract(4, b.table(b.key(key), b.CreateByteVector(summary)))
+
+
+def authenticate(token: str) -> bytes:
+    b = _Request(256)
+    return b.finish(4, b.table(b.CreateString(token)))
+
+
+def frames(payload: bytes) -> Iterator[bytes]:
+    """Split a large request into stream chunks."""
+    if len(payload) <= CHUNK_THRESHOLD:
+        yield payload
+        return
+    total = (len(payload) + CHUNK_SIZE - 1) // CHUNK_SIZE
+    if total > MAX_CHUNKS:
+        raise ProtocolError("Request exceeds the stream limit")
+    stream = randbits(32)
+    for index in range(total):
+        start = index * CHUNK_SIZE
+        block = payload[start:start + CHUNK_SIZE]
+        b = _Request(len(block) + 128)
+        data = b.CreateByteVector(block)
+        b.StartObject(4)
+        b.PrependUint32Slot(0, stream, 0)
+        b.PrependUint32Slot(1, index, 0)
+        b.PrependUint32Slot(2, total, 0)
+        b.PrependUOffsetTRelativeSlot(3, data, 0)
+        yield b.finish(5, b.EndObject())
+
+
+_U16 = Struct("<H")
+_U32 = Struct("<I")
+_I32 = Struct("<i")
+_BYTE = Struct("<B")
+
+
+def _read(buf: bytes, pos: int, fmt: Struct = _U32) -> int:
+    if pos < 0 or pos + fmt.size > len(buf):
+        raise ProtocolError("Invalid buffer offset")
+    return fmt.unpack_from(buf, pos)[0]
+
+
+class _Table:
+    """Check each offset before a read. Slices can hide truncated data."""
+
+    def __init__(self, buf: bytes, pos: int):
+        self.buf = buf
+        self.pos = pos
+        self.vtable = pos - _read(buf, pos, _I32)
+        self.length = _read(buf, self.vtable, _U16)
+        self.size = _read(buf, self.vtable + 2, _U16)
+        if (self.length < 4 or self.length % 2 or self.size < 4
+                or self.vtable + self.length > len(buf)
+                or pos + self.size > len(buf)):
+            raise ProtocolError("Invalid table size")
+
+    def field(self, slot: int, size: int = 4) -> int:
+        index = 4 + 2 * slot
+        if index >= self.length:
+            return 0
+        offset = _read(self.buf, self.vtable + index, _U16)
+        if not offset:
+            return 0
+        if offset < 4 or offset + size > self.size:
+            raise ProtocolError("Invalid field position")
+        return self.pos + offset
+
+    def scalar(self, slot: int, fmt: Struct = _BYTE) -> int:
+        pos = self.field(slot, fmt.size)
+        return _read(self.buf, pos, fmt) if pos else 0
+
+    def target(self, slot: int) -> int:
+        pos = self.field(slot)
+        if not pos or _read(self.buf, pos) < 4:
+            raise ProtocolError("Missing or invalid field")
+        return pos + _read(self.buf, pos)
+
+    def table(self, slot: int) -> "_Table":
+        return _Table(self.buf, self.target(slot))
+
+    def vector(self, slot: int) -> bytes:
+        pos = self.target(slot)
+        end = pos + 4 + _read(self.buf, pos)
+        if end > len(self.buf):
+            raise ProtocolError("Incomplete vector")
+        return self.buf[pos + 4:end]
+
+    def instance(self) -> bytes:
+        key = self.vector(0)
+        if len(key) != 32:
+            raise ProtocolError("Invalid instance ID")
+        return key
+
+
+def _contract(wrapper: _Table) -> Response:
+    kind = wrapper.scalar(0)
+    value = wrapper.table(1)
+    if kind == 5:
+        raise ContractNotFound(value.table(0).instance())
+    key = value.table(0).table(0).instance()
+    if kind == 1:
+        state = value.vector(2)
+        if not value.field(1):
+            return Response("get", key, state)
+        container = value.table(1)
+        if container.scalar(0) != 1:
+            raise ProtocolError("Unknown contract type")
+        wasm = container.table(1)
+        data = wasm.table(0)
+        code = data.vector(0)
+        digest = blake3(code).digest()
+        params = wasm.vector(1)
+        inner = wasm.table(2)
+        if (inner.table(0).instance() != key
+                or _instance(digest, params) != key):
+            raise ProtocolError("Contract ID does not match the code")
+        if data.vector(1) != digest:
+            raise ProtocolError("Invalid contract code hash")
+        for contract_key in (inner, value.table(0)):
+            if contract_key.field(1) and contract_key.vector(1) != digest:
+                raise ProtocolError("Invalid key code hash")
+        return Response("get", key, state, code=code, parameters=params)
+    if kind == 2:
+        return Response("put", key)
+    if kind == 3:
+        update = value.table(1)
+        tag = update.scalar(0)
+        if tag not in (1, 2, 3):
+            raise ProtocolError("Unsupported update type")
+        change = update.table(1)
+        extra = change.vector(1) if tag == 3 else None
+        return Response("notification", key, change.vector(0), tag == 2,
+                        extra_delta=extra)
+    if kind == 4:
+        return Response("update", key, value.vector(1))
+    if kind == 6:
+        if not value.scalar(1):
+            raise NodeError("Subscription rejected")
+        return Response("subscribe", key)
+    raise ProtocolError("Unsupported contract response")
+
+
+def _envelope(frame: bytes) -> tuple[int, _Table]:
+    if not isinstance(frame, bytes):
+        raise ProtocolError("Expected a binary frame")
+    root = _read(frame, 0)
+    if root < 4:
+        raise ProtocolError("Invalid root offset")
+    host = _Table(frame, root)
+    return host.scalar(0), host.table(1)
+
+
+def _response(kind: int, body: _Table) -> Response:
+    if kind == 1:
+        return _contract(body)
+    if kind == 4:
+        return Response("ok", data=body.vector(0))
+    if kind == 5:
+        raise NodeError(body.vector(0).decode("utf-8", "replace"))
+    raise ProtocolError("Expected a complete host response")
+
+
+def decode(frame: bytes) -> Response:
+    """Read one complete message. Use Decoder for a stream."""
+    return _response(*_envelope(frame))
+
+
+@dataclass
+class _Stream:
+    start: float
+    total: int
+    parts: dict[int, bytes]
+
+
+class Decoder:
+    """Use one decoder for each socket. Discard it on a protocol error."""
+
+    def __init__(self, max_size: int = CHUNK_SIZE * MAX_CHUNKS):
+        if max_size < 1:
+            raise ValueError("Expected a positive size limit")
+        self.max_size = max_size
+        self._streams: dict[int, _Stream] = {}
+        self._pending = 0
+
+    def feed(self, frame: bytes) -> Response | None:
+        """Return None if the stream needs more chunks."""
+        now = monotonic()
+        if any(now - s.start > 60 for s in self._streams.values()):
+            raise ProtocolError("Stream expired")
+        if len(frame) > self.max_size:
+            raise ProtocolError("Frame exceeds the size limit")
+        kind, body = _envelope(frame)
+        if kind != 6:
+            return _response(kind, body)
+        stream_id = body.scalar(0, _U32)
+        index = body.scalar(1, _U32)
+        total = body.scalar(2, _U32)
+        if index >= total or total > MAX_CHUNKS:
+            raise ProtocolError("Invalid chunk index or count")
+        stream = self._streams.get(stream_id)
+        if stream is None:
+            if len(self._streams) >= 8:
+                raise ProtocolError("Too many streams")
+            stream = self._streams[stream_id] = _Stream(now, total, {})
+        if total != stream.total or index in stream.parts:
+            raise ProtocolError("Inconsistent or duplicate chunk")
+        data = body.vector(3)
+        if self._pending + len(data) > self.max_size:
+            raise ProtocolError("Streams exceed the size limit")
+        self._pending += len(data)
+        stream.parts[index] = data
+        if len(stream.parts) < total:
+            return None
+        del self._streams[stream_id]
+        payload = b"".join(stream.parts[i] for i in range(total))
+        self._pending -= len(payload)
+        return decode(payload)
