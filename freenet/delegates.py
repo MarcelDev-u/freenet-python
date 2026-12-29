@@ -101,3 +101,63 @@ def _decode(body: wire._Table) -> DelegateResponse:
     values = tuple(_outbound(msg) for msg in body.tables(1))
     return DelegateResponse("delegate", instance, code_hash=digest,
                             values=values)
+
+
+def _key(b: wire._Request, key: DelegateKey) -> int:
+    return b.table(b.CreateByteVector(key.instance),
+                   b.CreateByteVector(key.code_hash))
+
+
+def register_request(code: bytes,
+                     parameters: bytes = b"") -> tuple[DelegateKey, bytes]:
+    """Build the key and request with a single pass over the code."""
+    key = DelegateKey.from_code(code, parameters)
+    b = wire._Request(len(code) + len(parameters) + 512)
+    data = b.table(b.CreateByteVector(code), b.CreateByteVector(key.code_hash))
+    wasm = b.table(b.CreateByteVector(parameters), data, _key(b, key))
+    container = b.union(1, wasm)
+    # Rust requires these two fields. Current nodes discard both values.
+    body = b.table(container, b.CreateByteVector(bytes(32)),
+                   b.CreateByteVector(bytes(24)))
+    return key, b.finish(2, b.union(2, body))
+
+
+def register(code: bytes, parameters: bytes = b"") -> bytes:
+    """Encode a WasmDelegateV1 registration."""
+    return register_request(code, parameters)[1]
+
+
+def unregister(key: DelegateKey) -> bytes:
+    """Encode an unregister request."""
+    b = wire._Request(256)
+    return b.finish(2, b.union(3, b.table(_key(b, key))))
+
+
+def _inbound(b: wire._Request, value: Inbound) -> int:
+    if isinstance(value, bytes):
+        value = ApplicationMessage(value)
+    if not isinstance(value, (ApplicationMessage, UserInputResponse)):
+        raise TypeError("Unsupported delegate message.")
+    if len(value.context) >= 409600:
+        raise ValueError("The delegate context must be below 409600 bytes.")
+    context = b.CreateByteVector(value.context)
+    if isinstance(value, ApplicationMessage):
+        payload = b.CreateByteVector(value.payload)
+        return b.union(1, b.table(payload, context, flags=(value.processed,)))
+    if not 0 <= value.request_id < 2**32:
+        raise ValueError("A request ID must be an unsigned 32-bit integer.")
+    answer = b.table(b.CreateByteVector(value.response))
+    b.StartObject(3)
+    b.PrependUint32Slot(0, value.request_id, 0)
+    b.PrependUOffsetTRelativeSlot(1, answer, 0)
+    b.PrependUOffsetTRelativeSlot(2, context, 0)
+    return b.union(2, b.EndObject())
+
+
+def messages(key: DelegateKey, *values: Inbound,
+             parameters: bytes = b"") -> bytes:
+    """Encode one ordered batch of messages."""
+    b = wire._Request(512)
+    items = b.tables([_inbound(b, value) for value in values])
+    body = b.table(_key(b, key), b.CreateByteVector(parameters), items)
+    return b.finish(2, b.union(1, body))

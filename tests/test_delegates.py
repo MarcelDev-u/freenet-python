@@ -53,3 +53,60 @@ class DelegateResponses(unittest.TestCase):
         frame[first.field(0, 1)] = 99
         with self.assertRaises(wire.ProtocolError):
             wire.decode(bytes(frame))
+
+
+class DelegateRequests(unittest.TestCase):
+    def operation(self, frame, expected):
+        kind, wrapper = wire._envelope(frame)
+        self.assertEqual(kind, 2)
+        self.assertEqual(wrapper.scalar(0), expected)
+        return wrapper.table(1)
+
+    def test_registration(self):
+        key, frame = d.register_request(b"wasm", b"params")
+        self.assertEqual(d.register(b"wasm", b"params"), frame)
+        # Compare with freenet-stdlib 0.12.4.
+        digest = "27NBiivQMcAVBSGS5TB3UFjvfPY3uzqA8houWjJnVEQa"
+        address = "86rQXFxpSfXqgSeh6kPJEtLYwUsxWpEqzqB79aYM8xT4"
+        self.assertEqual(key, d.DelegateKey.from_hash(digest, b"params"))
+        self.assertEqual(key.address, address)
+        reg = self.operation(frame, 2)
+        self.assertEqual(reg.vector(1), bytes(32))
+        self.assertEqual(reg.vector(2), bytes(24))
+        self.assertEqual(reg.table(0).scalar(0), 1)
+        wasm = reg.table(0).table(1)
+        self.assertEqual(wasm.vector(0), b"params")
+        self.assertEqual(wasm.table(1).vector(0), b"wasm")
+        self.assertEqual(wasm.table(1).vector(1), key.code_hash)
+        unreg = self.operation(d.unregister(key), 3)
+        for table in (wasm.table(2), unreg.table(0)):
+            self.assertEqual(table.instance(), key.instance)
+            self.assertEqual(table.vector(1), key.code_hash)
+
+    def test_messages(self):
+        answer = d.UserInputResponse(2**32 - 1, b"yes", b"ctx")
+        frame = d.messages(KEY, b"one", VALUES[0], answer, parameters=b"p")
+        body = self.operation(frame, 1)
+        self.assertEqual(body.table(0).instance(), KEY.instance)
+        self.assertEqual(body.table(0).vector(1), KEY.code_hash)
+        self.assertEqual(body.vector(1), b"p")
+        first, second, third = body.tables(2)
+        self.assertEqual(d._outbound(first), d.ApplicationMessage(b"one"))
+        self.assertEqual(d._outbound(second), VALUES[0])
+        self.assertEqual(third.scalar(0), 2)
+        reply = third.table(1)
+        self.assertEqual(reply.scalar(0, wire._U32), 2**32 - 1)
+        self.assertEqual(reply.table(1).vector(0), b"yes")
+        self.assertEqual(reply.vector(2), b"ctx")
+
+    def test_validation(self):
+        with self.assertRaises(ValueError):
+            d.DelegateKey(bytes(32), b"bad")
+        with self.assertRaises(TypeError):
+            d.messages(KEY, VALUES[1])
+        for number in (-1, 2**32):
+            with self.assertRaises(ValueError):
+                d.messages(KEY, d.UserInputResponse(number, b"yes"))
+        with self.assertRaises(ValueError):
+            d.messages(KEY, d.ApplicationMessage(b"", bytes(409600)))
+        d.messages(KEY, d.ApplicationMessage(b"", bytes(409599)))
