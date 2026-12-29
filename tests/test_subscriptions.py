@@ -4,6 +4,7 @@ import asyncio
 import unittest
 
 from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosedOK
 
 from freenet import Client, Subscription, wire
 
@@ -59,6 +60,8 @@ class Subscriptions(unittest.IsolatedAsyncioTestCase):
                     await ws.send(reply("subscribe"))
                 elif self.final is not None:
                     await ws.send(self.final)
+        except ConnectionClosedOK:
+            pass
         finally:
             self.closed.set()
 
