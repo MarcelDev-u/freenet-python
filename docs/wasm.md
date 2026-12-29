@@ -86,6 +86,10 @@ parameters. Select the profile before you publish the contract.
 
 ## Start from the command line
 
+If the Freenet node also uses the command `freenet`, use
+`python -m freenet` for the SDK. Select the Python environment that
+contains the SDK.
+
 | Goal | Backend | What runs on the node |
 | --- | --- | --- |
 | Compile typed expressions and local variables | [static](static.md) | The compiled hook code |
