@@ -80,19 +80,42 @@ class DelegateResponse(wire.Response):
     values: tuple[Outbound, ...] = ()
 
 
-def _outbound(msg: wire._Table) -> Outbound:
+@dataclass(slots=True)
+class _Budget:
+    """Limit the cost of repeated references to the same table."""
+
+    remaining: int
+
+    def charge(self, size: int) -> None:
+        self.remaining -= size
+        if self.remaining < 0:
+            raise wire.ProtocolError("The delegate reply exceeds its budget.")
+
+    def vector(self, table: wire._Table, slot: int,
+               optional: bool = False) -> bytes:
+        if optional and not table.field(slot):
+            return b""
+        self.charge(wire._read(table.buf, table.target(slot)))
+        return table.vector(slot)
+
+
+def _outbound(msg: wire._Table, budget: _Budget) -> Outbound:
+    budget.charge(32)
     tag = msg.scalar(0)
     data = msg.table(1)
     if tag == 1:
-        return ApplicationMessage(data.vector(0), data.vector(1),
-                                  bool(data.scalar(2)))
+        return ApplicationMessage(budget.vector(data, 0),
+                                  budget.vector(data, 1), bool(data.scalar(2)))
     if tag == 2:
-        choices = tuple(item.vector(0) if item.field(0) else b""
-                        for item in data.tables(2))
-        prompt = data.vector(1) if data.field(1) else b""
-        return RequestUserInput(data.scalar(0, wire._U32), prompt, choices)
+        choices = []
+        for item in data.tables(2):
+            budget.charge(16)
+            choices.append(budget.vector(item, 0, optional=True))
+        prompt = budget.vector(data, 1, optional=True)
+        return RequestUserInput(data.scalar(0, wire._U32), prompt,
+                                tuple(choices))
     if tag == 3:
-        return ContextUpdated(data.vector(0))
+        return ContextUpdated(budget.vector(data, 0))
     raise wire.ProtocolError("Unknown delegate message.")
 
 
@@ -102,7 +125,8 @@ def _decode(body: wire._Table) -> DelegateResponse:
     digest = key.vector(1)
     if len(digest) != 32:
         raise wire.ProtocolError("Invalid delegate code hash.")
-    values = tuple(_outbound(msg) for msg in body.tables(1))
+    budget = _Budget(2 * len(body.buf))
+    values = tuple(_outbound(msg, budget) for msg in body.tables(1))
     return DelegateResponse("delegate", instance, code_hash=digest,
                             values=values)
 

@@ -104,3 +104,8 @@ zero vectors. Current nodes discard those fields.
 Use `wire.decode(frame)` on a complete response. A `DelegateResponse`
 has a raw instance ID in `key`, a `code_hash`, and a tuple of messages
 in `values`. An unregister request can also return an `ok` response.
+
+Use a dedicated stream for a message request. The node can send later
+events on the same connection. The decoder counts the bytes and table
+costs in each reply. It raises `ProtocolError` if repeated references
+expand the total cost beyond twice the frame size.

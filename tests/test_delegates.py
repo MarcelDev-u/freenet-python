@@ -50,6 +50,18 @@ class DelegateResponses(unittest.TestCase):
         reply = wire.decode(b.finish(2, b.table(key, values)))
         self.assertEqual(reply.values, (d.RequestUserInput(0, b"", (b"",)),))
 
+    def test_repeated_table_limit(self):
+        for size in (0, 1024):
+            b = wire._Request(256)
+            app = b.table(b.CreateByteVector(bytes(size)),
+                          b.CreateByteVector(b""))
+            values = b.tables([b.union(1, app)] * 256)
+            key = b.table(b.CreateByteVector(KEY.instance),
+                          b.CreateByteVector(KEY.code_hash))
+            frame = b.finish(2, b.table(key, values))
+            with self.assertRaisesRegex(wire.ProtocolError, "budget"):
+                wire.decode(frame)
+
     def test_invalid_frame(self):
         _, body = wire._envelope(FRAME)
         vector = body.target(1)
@@ -102,8 +114,10 @@ class DelegateRequests(unittest.TestCase):
         self.assertEqual(body.table(0).vector(1), KEY.code_hash)
         self.assertEqual(body.vector(1), b"p")
         first, second, third = body.tables(2)
-        self.assertEqual(d._outbound(first), d.ApplicationMessage(b"one"))
-        self.assertEqual(d._outbound(second), VALUES[0])
+        budget = d._Budget(len(frame) * 2)
+        expected = d.ApplicationMessage(b"one")
+        self.assertEqual(d._outbound(first, budget), expected)
+        self.assertEqual(d._outbound(second, budget), VALUES[0])
         self.assertEqual(third.scalar(0), 2)
         reply = third.table(1)
         self.assertEqual(reply.scalar(0, wire._U32), 2**32 - 1)
