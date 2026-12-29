@@ -75,11 +75,11 @@ class _Function:
                 x = self._expect(node.operand, "int")
                 return "int", f"({x}).checked_neg()?"
         if isinstance(node, ast.Compare) and len(node.ops) == 1:
-            op = _COMPARE.get(type(node.ops[0]))
-            if op:
+            comparison = _COMPARE.get(type(node.ops[0]))
+            if comparison:
                 kind, left = self._expr(node.left)
                 right = self._expect(node.comparators[0], kind)
-                return "bool", f"({left} {op} {right})"
+                return "bool", f"({left} {comparison} {right})"
         if isinstance(node, ast.IfExp):
             test = self._expect(node.test, "bool")
             kind, a = self._expr(node.body)
