@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from subprocess import CalledProcessError
 import sys
+from typing import get_args
 
 from . import Client, NodeError, ProtocolError, TransportError
 from . import contract_id, encode_key, wasm
@@ -67,7 +68,7 @@ def main() -> None:
     read.add_argument("--url", default=DEFAULT_URL)
     init = commands.add_parser("init", help="Create a new WASM project")
     init.add_argument("directory", type=Path)
-    init.add_argument("--backend", choices=("rust", "static", "embedded"),
+    init.add_argument("--backend", choices=get_args(wasm.Backend),
                       default="rust", help="Select the source language route")
     init.add_argument("--kind", choices=("contract", "delegate"),
                       default="contract")
@@ -78,7 +79,7 @@ def main() -> None:
                        help="Write to a new file")
     build.add_argument("--locked", action="store_true")
     build.add_argument("--profile", default="release",
-                       choices=("release", "dev", "size", "speed"))
+                       choices=get_args(wasm.Profile))
     args = parser.parse_args()
     try:
         if args.command == "init":
