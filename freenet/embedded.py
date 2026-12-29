@@ -148,6 +148,7 @@ def _compile(source: str, kind: str) -> dict[str, bytes]:
 
 
 def _entry(name: str, inputs: tuple[str, ...]) -> str:
+    entry = "process_message" if name == "process" else name
     signature = []
     args = []
     for arg in (*inputs, "parameters"):
@@ -160,7 +161,7 @@ def _entry(name: str, inputs: tuple[str, ...]) -> str:
     out = "bool" if name == "validate" else "Vec<u8>"
     extract = "boolean" if name == "validate" else "bytes"
     return f"""
-fn {name}({', '.join(signature)}) -> Option<{out}> {{
+fn {entry}({', '.join(signature)}) -> Option<{out}> {{
     run(include_bytes!("{name}.bin"), &[{', '.join(args)}])?.{extract}()
 }}
 """
