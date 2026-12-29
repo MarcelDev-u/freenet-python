@@ -6,9 +6,10 @@ from ipaddress import ip_address
 from struct import pack, unpack
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from .errors import NativeError, _read_error, decode_error
 from .streaming import payloads
 from .transport import DEFAULT_URL, Transport, _network, deadline
-from .wire import (ContractNotFound, NodeError, ProtocolError, decode_key,
+from .wire import (ContractNotFound, ProtocolError, decode_key,
                    encode_key)
 
 
@@ -39,12 +40,7 @@ class Diagnostics:
                 + pack("<???", self.metrics, self.peers, self.subscribers))
 
 
-class QueryError(NodeError):
-    """The native endpoint rejected a request."""
-
-    def __init__(self, tag, message):
-        self.tag = tag
-        super().__init__(message)
+QueryError = NativeError
 
 
 class _Reader:
@@ -142,9 +138,7 @@ class _Reader:
     def report(self, expected):
         result = self.u32()
         if result == 1:
-            tag = self.u32()
-            detail = self.text() if tag in (1, 6, 9) else f"Node error {tag}"
-            raise QueryError(tag, detail)
+            raise _read_error(self)
         if result or self.u32() != 2 or self.u32() != expected:
             raise ProtocolError("Unexpected node response")
         if expected == 0:
@@ -221,9 +215,12 @@ class Node(Transport):
                 async with aclosing(stream) as parts:
                     async for data in parts:
                         if remaining is None:
-                            needed = 85 - len(prefix)
+                            needed = max(0, 85 - len(prefix))
                             prefix.extend(data[:needed])
                             data = data[needed:]
+                            if prefix[:4] == b"\x01\0\0\0":
+                                prefix.extend(data)
+                                continue
                             if len(prefix) < 85:
                                 continue
                             remaining = _state_size(bytes(prefix), key)
@@ -247,7 +244,7 @@ def _state_size(prefix, key):
     reader = _Reader(prefix)
     result = reader.u32()
     if result == 1:
-        _Reader(prefix).report(0)
+        raise decode_error(prefix)
     if result or reader.u32() != 0:
         raise ProtocolError("Expected a contract response")
     tag = reader.u32()
