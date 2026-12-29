@@ -12,6 +12,18 @@ from freenet import Client, wasm
 from freenet.node import Node
 
 
+async def wait_for_flag(sub, key, index):
+    async for change in sub:
+        if change.key != key or change.related_to is not None:
+            raise AssertionError("Unexpected contract notification")
+        if change.delta:
+            if index in change.data:
+                return
+        elif len(change.data) == 256 and change.data[index] == 1:
+            return
+    raise AssertionError("The subscription ended before the update")
+
+
 async def exercise(url, code, delegate):
     check = unittest.TestCase()
     params = secrets.token_bytes(16)
@@ -20,16 +32,14 @@ async def exercise(url, code, delegate):
                 code, bytes(256), parameters=params) as sub:
             key = sub.initial.key
             await writer[key].delta(bytes([7]))
-            change = await asyncio.wait_for(anext(sub), 10)
-            check.assertEqual(change.key, key)
+            await asyncio.wait_for(wait_for_flag(sub, key, 7), 10)
             check.assertTrue(await sub.unsubscribe())
         async with client.get_and_subscribe(
                 key, fetch_contract=True) as sub:
             check.assertEqual(sub.initial.code, code)
             check.assertEqual(sub.initial.data[7], 1)
             await writer[key].delta(bytes([42]))
-            change = await asyncio.wait_for(anext(sub), 10)
-            check.assertEqual(change.key, key)
+            await asyncio.wait_for(wait_for_flag(sub, key, 42), 10)
             check.assertTrue(await sub.unsubscribe())
         state = await client[key].read()
         check.assertEqual((state[7], state[42]), (1, 1))

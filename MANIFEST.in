@@ -2,3 +2,4 @@ include docs/*.md
 include tests/*.py
 include tests/*.json
 include tests/*.cjs
+include check.yml.example
