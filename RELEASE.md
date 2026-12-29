@@ -8,7 +8,8 @@ checks only the project. Choose a new output directory for each build.
 env_dir=$(mktemp -d)
 python3 -m venv "$env_dir"
 source "$env_dir/bin/activate"
-python -m pip install --prefer-binary '.[dev]'
+python -m pip install --upgrade pip
+python -m pip install --only-binary=:all: '.[dev]'
 flake8
 python -m unittest discover
 out=$(mktemp -d)
