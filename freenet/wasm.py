@@ -160,14 +160,33 @@ freenet-stdlib = {{ version = "=0.12.4", features = ["contract"] }}
     return path
 
 
-def build(directory: str | Path, *, locked: bool = False) -> bytes:
+def _profile_args(profile: Profile) -> list[str]:
+    if profile == "release":
+        return ["--release"]
+    if profile == "dev":
+        return ["--profile", "dev", "--config", "profile.dev.debug=false",
+                "--config", 'profile.dev.strip="symbols"']
+    if profile not in ("size", "speed"):
+        raise ValueError("Select release, dev, size or speed")
+    name = f"freenet-{profile}"
+    args = ["--profile", name]
+    level = '"z"' if profile == "size" else "3"
+    for setting in ('inherits="release"', 'strip="symbols"', "lto=true",
+                    "codegen-units=1", f"opt-level={level}"):
+        args.extend(["--config", f"profile.{name}.{setting}"])
+    return args
+
+
+def build(directory: str | Path, *, locked: bool = False,
+          profile: Profile = "release") -> bytes:
     """Run Cargo in a trusted project and return its WASM module."""
+    options = _profile_args(profile)
     path = Path(directory)
     marker = path / ".freenet-backend"
     if marker.exists():
         name = marker.read_text(encoding="utf-8").strip()
         _backend(name).prepare(path)
-    args = ["cargo", "build", "--release", "--lib", "--target",
+    args = ["cargo", "build", *options, "--lib", "--target",
             "wasm32-unknown-unknown",
             "--message-format=json-render-diagnostics"]
     if locked:
