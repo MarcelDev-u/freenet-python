@@ -125,6 +125,7 @@ crate-type = ["cdylib"]
 [features]
 default = ["freenet-main-{kind}"]
 freenet-main-{kind} = []
+trace = ["freenet-stdlib/trace"]
 
 [dependencies]
 freenet-stdlib = {{ version = "=0.12.4", features = ["contract"] }}
