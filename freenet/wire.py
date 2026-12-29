@@ -51,6 +51,7 @@ class Response:
     extra_delta: bytes | None = None
     related_to: bytes | None = None
     was_subscribed: bool | None = None
+    code_hash: bytes | None = None
 
 
 def decode_key(key: Key) -> bytes:
@@ -72,6 +73,11 @@ def _instance(code_hash: bytes, parameters: bytes) -> bytes:
     digest = blake3(code_hash)
     digest.update(parameters)
     return digest.digest()
+
+
+def code_hash(code: bytes) -> bytes:
+    """Return the raw 32-byte BLAKE3 hash of the WASM code."""
+    return blake3(code).digest()
 
 
 def contract_id(code: bytes, parameters: bytes = b"") -> bytes:
@@ -152,6 +158,15 @@ def put_request(code: bytes, state: bytes, parameters: bytes = b"", *,
                 related: Related | None = None, subscribe: bool = False,
                 blocking_subscribe: bool = False) -> tuple[bytes, bytes]:
     """Return the instance ID and the request. Hash the code once."""
+    key, _, frame = _prepare_put(code, state, parameters, related,
+                                 subscribe, blocking_subscribe)
+    return key, frame
+
+
+def _prepare_put(code: bytes, state: bytes, parameters: bytes,
+                 related: Related | None, subscribe: bool = False,
+                 blocking_subscribe: bool = False
+                 ) -> tuple[bytes, bytes, bytes]:
     flags = _flags(subscribe, blocking_subscribe)
     states = _states(related)
     size = sum(len(data) + 96 for data in states.values())
@@ -170,13 +185,15 @@ def put_request(code: bytes, state: bytes, parameters: bytes = b"", *,
     contracts = b.table(b.tables(offsets))
     body = b.table(container, b.CreateByteVector(state), contracts,
                    flags=flags)
-    return instance, b.contract(1, body)
+    return instance, digest, b.contract(1, body)
 
 
-def update(key: Key, data: bytes, *, delta: bool = False,
+def update(key: Key, data: bytes, *, code_hash: bytes, delta: bool = False,
            extra_delta: bytes | None = None,
            related_to: Key | None = None) -> bytes:
     """Encode a state, a delta, or both for a contract or a dependency."""
+    if not isinstance(code_hash, bytes) or len(code_hash) != 32:
+        raise ValueError("Expected a 32-byte code hash")
     if delta and extra_delta is not None:
         raise ValueError("A delta cannot have an extra delta")
     size = len(data) + (len(extra_delta) if extra_delta is not None else 0)
@@ -192,7 +209,8 @@ def update(key: Key, data: bytes, *, delta: bool = False,
     if extra_delta is not None:
         offsets.append(b.CreateByteVector(extra_delta))
     change = b.union(tag, b.table(*offsets))
-    return b.contract(2, b.table(b.key(key), change))
+    target = b.key(key, b.CreateByteVector(code_hash))
+    return b.contract(2, b.table(target, change))
 
 
 def subscribe(key: Key, summary: bytes = b"") -> bytes:
@@ -339,7 +357,8 @@ def _contract(wrapper: _Table) -> Response:
         for contract_key in (inner, value.table(0)):
             if contract_key.field(1) and contract_key.vector(1) != digest:
                 raise ProtocolError("Invalid key code hash")
-        return Response("get", key, state, code=code, parameters=params)
+        return Response("get", key, state, code=code, parameters=params,
+                        code_hash=digest)
     if kind == 2:
         return Response("put", key)
     if kind == 3:
