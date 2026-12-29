@@ -1,12 +1,15 @@
 """Read node reports with the native protocol of freenet-stdlib 0.12.4."""
 
+from contextlib import aclosing
 from dataclasses import dataclass
 from ipaddress import ip_address
 from struct import pack, unpack
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from .streaming import payloads
 from .transport import DEFAULT_URL, Transport, _network, deadline
-from .wire import NodeError, ProtocolError, decode_key, encode_key
+from .wire import (ContractNotFound, NodeError, ProtocolError, decode_key,
+                   encode_key)
 
 
 @dataclass(frozen=True)
@@ -176,7 +179,10 @@ class Node(Transport):
             try:
                 with _network():
                     await ws.send(pack("<II", 4, tag) + data)
-                    return _Reader(await ws.recv()).report(tag)
+                    data = bytearray()
+                    async for part in payloads(ws.recv, self._max_size):
+                        data.extend(part)
+                    return _Reader(bytes(data)).report(tag)
             finally:
                 await self._discard(ws)
 
@@ -191,3 +197,67 @@ class Node(Transport):
 
     async def neighbor_hosting(self) -> dict:
         return await self._query(3)
+
+    async def state_chunks(self, key: bytes | str):
+        """Read a state in order. Discard partial output on any error."""
+        key = decode_key(key)
+        async with self._slots:
+            async with deadline(self._timeout):
+                ws = await self._open()
+            try:
+                async with deadline(self._timeout):
+                    with _network():
+                        await ws.send(pack("<II32s???", 1, 2, key,
+                                           False, False, False))
+
+                async def receive():
+                    async with deadline(self._timeout):
+                        with _network():
+                            return await ws.recv()
+
+                prefix = bytearray()
+                remaining = None
+                stream = payloads(receive, self._max_size)
+                async with aclosing(stream) as parts:
+                    async for data in parts:
+                        if remaining is None:
+                            needed = 85 - len(prefix)
+                            prefix.extend(data[:needed])
+                            data = data[needed:]
+                            if len(prefix) < 85:
+                                continue
+                            remaining = _state_size(bytes(prefix), key)
+                            if remaining > self._max_size - 85:
+                                raise ProtocolError("State exceeds limit")
+                        if len(data) > remaining:
+                            raise ProtocolError("Excess state data")
+                        remaining -= len(data)
+                        if data:
+                            yield data
+                if remaining is None:
+                    _state_size(bytes(prefix), key)
+                if remaining != 0:
+                    raise ProtocolError("Incomplete state")
+            finally:
+                await self._discard(ws)
+
+
+def _state_size(prefix, key):
+    # Native GetResponse has a fixed prefix when code is absent.
+    reader = _Reader(prefix)
+    result = reader.u32()
+    if result == 1:
+        _Reader(prefix).report(0)
+    if result or reader.u32() != 0:
+        raise ProtocolError("Expected a contract response")
+    tag = reader.u32()
+    if bytes(reader.take(32)) != key:
+        raise ProtocolError("Response key differs from request")
+    if tag == 5:
+        raise ContractNotFound(key)
+    if tag:
+        raise ProtocolError("Expected a GET response")
+    reader.take(32)
+    if reader.flag():
+        raise ProtocolError("Unexpected contract code")
+    return reader.u64()

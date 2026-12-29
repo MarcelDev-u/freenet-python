@@ -1,6 +1,10 @@
 """Python client for Freenet."""
 
 from .api import Client, Codec, Contract, DeltaError, JSON, RAW, TEXT
+from .delegates import (
+    ApplicationMessage, ContextUpdated, Delegate, DelegateKey,
+    DelegateResponse, RequestUserInput, UserInputResponse,
+)
 from .transport import Transport, TransportError
 from .wire import (
     ContractNotFound, NodeError, ProtocolError, Response, contract_id,
@@ -8,6 +12,8 @@ from .wire import (
 )
 
 __all__ = [
+    "ApplicationMessage", "ContextUpdated", "Delegate", "DelegateKey",
+    "DelegateResponse", "RequestUserInput", "UserInputResponse",
     "Client", "Codec", "Contract", "ContractNotFound", "DeltaError",
     "JSON", "NodeError", "ProtocolError", "RAW", "Response", "TEXT",
     "Transport", "TransportError", "contract_id", "decode_key", "encode_key",
