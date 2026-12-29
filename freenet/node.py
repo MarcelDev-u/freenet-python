@@ -1,5 +1,6 @@
 """Read node reports with the native protocol of freenet-stdlib 0.12.4."""
 
+from collections.abc import AsyncIterator
 from contextlib import aclosing
 from dataclasses import dataclass
 from ipaddress import ip_address
@@ -7,6 +8,8 @@ from struct import pack, unpack
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from .errors import NativeError, _read_error, decode_error
+from .reports import (NeighborHostingInfo, NetworkDebug,
+                      NodeDiagnosticsResponse, Peer)
 from .streaming import payloads
 from .transport import DEFAULT_URL, Transport, _network, deadline
 from .wire import (ContractNotFound, ProtocolError, decode_key,
@@ -180,19 +183,21 @@ class Node(Transport):
             finally:
                 await self._discard(ws)
 
-    async def connected_peers(self) -> list:
+    async def connected_peers(self) -> list[Peer]:
         return await self._query(0)
 
-    async def subscription_info(self) -> dict:
+    async def subscription_info(self) -> NetworkDebug:
         return await self._query(1)
 
-    async def diagnostics(self, config: Diagnostics = Diagnostics()) -> dict:
+    async def diagnostics(
+        self, config: Diagnostics = Diagnostics(),
+    ) -> NodeDiagnosticsResponse:
         return await self._query(2, config.encode())
 
-    async def neighbor_hosting(self) -> dict:
+    async def neighbor_hosting(self) -> NeighborHostingInfo:
         return await self._query(3)
 
-    async def state_chunks(self, key: bytes | str):
+    async def state_chunks(self, key: bytes | str) -> AsyncIterator[bytes]:
         """Read a state in order. Discard partial output on any error."""
         key = decode_key(key)
         async with self._slots:
