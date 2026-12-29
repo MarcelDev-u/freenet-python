@@ -1,0 +1,165 @@
+"""Manage one subscription on a dedicated WebSocket."""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import AsyncContextManager
+
+from websockets.asyncio.client import ClientConnection
+
+from . import wire
+from .transport import Transport, _receive, _send, deadline
+
+
+class Subscription:
+    """Read notifications after the initial response. Use one reader."""
+
+    def __init__(self, client: Transport, ws: ClientConnection,
+                 decoder: wire.Decoder, initial: wire.Response,
+                 pending: deque[wire.Response]):
+        self.initial = initial
+        self._pending = pending
+        self._client = client
+        self._ws = ws
+        self._decoder = decoder
+        self._reading = False
+        self._closed = False
+
+    def __aiter__(self) -> Subscription:
+        return self
+
+    def _check_reader(self) -> None:
+        if self._reading:
+            raise RuntimeError("A subscription read is in progress")
+
+    async def _read(self) -> wire.Response:
+        event = await _receive(self._ws, self._decoder)
+        if event.key != self.initial.key:
+            raise wire.ProtocolError("Unexpected subscription key")
+        return event
+
+    async def __anext__(self) -> wire.Response:
+        if self._closed:
+            raise StopAsyncIteration
+        self._check_reader()
+        if self._pending:
+            return self._pending.popleft()
+        self._reading = True
+        try:
+            event = await self._read()
+            if event.kind != "notification":
+                raise wire.ProtocolError("Expected a notification")
+            return event
+        except BaseException:
+            await self.aclose()
+            raise
+        finally:
+            self._reading = False
+
+    async def aclose(self) -> None:
+        """Drop this connection without a protocol exchange."""
+        if not self._closed:
+            self._closed = True
+            self._pending.clear()
+            await self._client._discard(self._ws)
+
+    async def unsubscribe(self) -> bool:
+        """Wait for the node to confirm removal. Always close the socket."""
+        if self._closed:
+            return False
+        self._check_reader()
+        self._reading = True
+        try:
+            key = self.initial.key
+            assert key is not None
+            async with deadline(self._client._timeout):
+                await _send(self._ws, wire.unsubscribe(key))
+                while True:
+                    event = await self._read()
+                    if event.kind == "notification":
+                        continue
+                    if event.kind != "unsubscribe":
+                        raise wire.ProtocolError("Expected unsubscribe reply")
+                    return bool(event.was_subscribed)
+        finally:
+            await self.aclose()
+
+
+class Subscriptions(Transport):
+    """Use a separate connection for each subscription."""
+
+    @asynccontextmanager
+    async def _subscription(
+        self, key: bytes, kind: str, frame: bytes, confirm: bool,
+    ) -> AsyncIterator[Subscription]:
+        decoder = wire.Decoder(max_size=self._max_size)
+        pending: deque[wire.Response] = deque()
+        remaining = self._max_size
+        ws = None
+        try:
+            async with deadline(self._timeout):
+                ws = await self._open()
+                await _send(ws, frame)
+                del frame
+                first = None
+                while True:
+                    event = await _receive(ws, decoder)
+                    if event.key != key:
+                        raise wire.ProtocolError("Unexpected subscription key")
+                    if event.kind == "notification":
+                        remaining -= len(event.data) + len(event.extra_delta
+                                                           or b"")
+                        if remaining < 0 or len(pending) >= 64:
+                            raise wire.ProtocolError("Too many early updates")
+                        pending.append(event)
+                        continue
+                    if event.kind != kind:
+                        raise wire.ProtocolError("Unexpected reply")
+                    if first is None:
+                        first = event
+                    if not confirm:
+                        break
+                    await _send(ws, wire.subscribe(key))
+                    confirm = False
+                    kind = "subscribe"
+        except BaseException:
+            if ws is not None:
+                await self._discard(ws)
+            raise
+        sub = Subscription(self, ws, decoder, first, pending)
+        try:
+            yield sub
+        finally:
+            await sub.aclose()
+
+    def subscription(
+        self, key: wire.Key, *, summary: bytes = b"",
+    ) -> AsyncContextManager[Subscription]:
+        """Subscribe to updates without a snapshot."""
+        instance = wire.decode_key(key)
+        frame = wire.subscribe(instance, summary)
+        return self._subscription(instance, "subscribe", frame, False)
+
+    def get_and_subscribe(
+        self, key: wire.Key, *, fetch_contract: bool = False,
+        blocking: bool = True, confirm: bool = True,
+    ) -> AsyncContextManager[Subscription]:
+        """Request the current state and a subscription in one operation."""
+        instance = wire.decode_key(key)
+        frame = wire.get(instance, fetch_contract=fetch_contract,
+                         subscribe=True, blocking_subscribe=blocking)
+        return self._subscription(instance, "get", frame, confirm)
+
+    def put_and_subscribe(
+        self, code: bytes, state: bytes, *, parameters: bytes = b"",
+        blocking: bool = True, confirm: bool = True,
+        related: wire.Related | None = None,
+    ) -> AsyncContextManager[Subscription]:
+        """Publish the contract and request notifications."""
+        key, frame = wire.put_request(
+            code, state, parameters, related=related,
+            subscribe=True, blocking_subscribe=blocking,
+        )
+        return self._subscription(key, "put", frame, confirm)

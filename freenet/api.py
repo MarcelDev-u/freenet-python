@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 from contextlib import aclosing
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, AsyncGenerator, Callable, Generic, TypeVar, overload
 
 from . import wire
-from .transport import Transport
+from .subscriptions import Subscriptions
+from .delegates import Delegates
 
 T = TypeVar("T")
 Key = str | bytes
@@ -48,7 +50,7 @@ JSON = Codec[Any](_encode_json, _decode_json)
 
 
 class DeltaError(ValueError):
-    """The application cannot apply a delta to the current state."""
+    """The application cannot apply an update to the current state."""
 
 
 def _check(response: wire.Response, kind: str, key: bytes) -> None:
@@ -58,31 +60,64 @@ def _check(response: wire.Response, kind: str, key: bytes) -> None:
         raise wire.ProtocolError("The response has a different contract key.")
 
 
-class Client(Transport):
+class Client(Delegates, Subscriptions):
     """Send contract operations through a Freenet node."""
+
+    @cached_property
+    def _hashes(self) -> dict[bytes, bytes]:
+        return {}
+
+    def _remember(self, key: bytes, digest: bytes) -> None:
+        if len(self._hashes) >= 1024 and key not in self._hashes:
+            self._hashes.pop(next(iter(self._hashes)))
+        self._hashes[key] = digest
 
     async def get(self, key: Key, *,
                   fetch_contract: bool = False) -> wire.Response:
         """Get the full state. Optionally get the code and parameters."""
         key = wire.decode_key(key)
         frame = wire.get(key, fetch_contract=fetch_contract)
-        return await self.request(
+        result = await self.request(
             frame, check=lambda response: _check(response, "get", key)
         )
+        if result.code_hash is not None:
+            self._remember(key, result.code_hash)
+        return result
 
     async def put(self, code: bytes, state: bytes, *,
-                  parameters: bytes = b"") -> wire.Response:
-        """Publish a contract with its initial state."""
-        key, frame = wire.put_request(code, state, parameters)
-        return await self.request(
+                  parameters: bytes = b"",
+                  related: wire.Related | None = None) -> wire.Response:
+        """Publish a contract. Supply related states as raw bytes."""
+        key, digest, frame = wire._prepare_put(code, state, parameters,
+                                               related)
+        result = await self.request(
             frame, check=lambda response: _check(response, "put", key)
         )
+        self._remember(key, digest)
+        return result
 
     async def update(self, key: Key, data: bytes, *,
-                     delta: bool = False) -> wire.Response:
-        """Send a full state or a contract delta."""
+                     delta: bool = False, extra_delta: bytes | None = None,
+                     related_to: Key | None = None,
+                     code_hash: bytes | None = None) -> wire.Response:
+        """Send a state, a delta, or both. Fetch missing code hashes."""
         key = wire.decode_key(key)
-        frame = wire.update(key, data, delta=delta)
+        if delta and extra_delta is not None:
+            raise ValueError("A delta cannot have an extra delta")
+        if related_to is not None:
+            related_to = wire.decode_key(related_to)
+        known = self._hashes.get(key)
+        if code_hash is None:
+            code_hash = known
+        elif known is not None and known != code_hash:
+            raise ValueError("Code hash does not match the contract")
+        if code_hash is None:
+            result = await self.get(key, fetch_contract=True)
+            code_hash = result.code_hash
+            if code_hash is None:
+                raise wire.ProtocolError("The node did not supply the code")
+        frame = wire.update(key, data, code_hash=code_hash, delta=delta,
+                            extra_delta=extra_delta, related_to=related_to)
         return await self.request(
             frame, check=lambda response: _check(response, "update", key)
         )
@@ -114,19 +149,23 @@ class Client(Transport):
         return self.contract(key)
 
     @overload
-    async def deploy(self, code: bytes, state: bytes, *,
-                     parameters: bytes = b"") -> Contract[bytes]: ...
+    async def deploy(
+        self, code: bytes, state: bytes, *, parameters: bytes = b"",
+        related: wire.Related | None = None,
+    ) -> Contract[bytes]: ...
 
     @overload
     async def deploy(self, code: bytes, state: T, *, codec: Codec[T],
-                     parameters: bytes = b"") -> Contract[T]: ...
+                     parameters: bytes = b"",
+                     related: wire.Related | None = None) -> Contract[T]: ...
 
     async def deploy(self, code: bytes, state: Any, *,
                      codec: Codec[Any] = RAW,
-                     parameters: bytes = b"") -> Contract[Any]:
+                     parameters: bytes = b"",
+                     related: wire.Related | None = None) -> Contract[Any]:
         """Publish a contract and return its typed handle."""
         response = await self.put(code, codec.encode(state),
-                                  parameters=parameters)
+                                  parameters=parameters, related=related)
         assert response.key is not None
         return self.contract(response.key, codec)
 
@@ -156,9 +195,19 @@ class Contract(Generic[T]):
         response = await self.client.get(self.key)
         return self.codec.decode(response.data)
 
-    async def write(self, state: T) -> wire.Response:
-        """Submit a complete state. The contract controls the merge."""
-        return await self.client.update(self.key, self.codec.encode(state))
+    async def write(self, state: T, *,
+                    extra_delta: bytes | None = None) -> wire.Response:
+        """Submit a complete state and an optional binary delta."""
+        return await self.client.update(self.key, self.codec.encode(state),
+                                        extra_delta=extra_delta)
+
+    async def update_related(
+        self, key: Key, data: bytes, *, delta: bool = False,
+        extra_delta: bytes | None = None,
+    ) -> wire.Response:
+        """Send the related contract data to this contract."""
+        return await self.client.update(self.key, data, related_to=key,
+                                        delta=delta, extra_delta=extra_delta)
 
     async def delta(self, data: bytes) -> wire.Response:
         """Submit a delta in the format that the contract requires."""
@@ -181,6 +230,8 @@ class Contract(Generic[T]):
             async for event in events:
                 if event.kind == "subscribe":
                     continue
+                if event.related_to is not None:
+                    raise DeltaError("Use Client.subscribe for related data.")
                 if event.delta:
                     if reduce is None or isinstance(state, _Unset):
                         raise DeltaError("A delta needs a base and a reducer.")

@@ -30,6 +30,9 @@ def check_files(wheel, source):
         "MANIFEST.in", "check.yml.example",
     }
     required.update(f"tests/{p.name}" for p in (ROOT / "tests").glob("*.py"))
+    for pattern in ("tests/*.json", "tests/*.cjs", "docs/*.md"):
+        required.update(p.relative_to(ROOT).as_posix()
+                        for p in ROOT.glob(pattern))
     prefix = source.name.removesuffix(".tar.gz")
     with tarfile.open(source) as archive:
         files = {f.name for f in archive if f.isfile()}

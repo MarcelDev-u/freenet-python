@@ -1,6 +1,7 @@
-include RELEASE.md
-include check.yml.example
-include tools/check_dist.py
+include docs/*.md
 include tests/*.py
-include tests/reference.cjs
-include tests/reference.json
+include tests/*.json
+include tests/*.cjs
+include check.yml.example
+include RELEASE.md
+include tools/check_dist.py

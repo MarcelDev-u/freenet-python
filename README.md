@@ -7,9 +7,27 @@ to get raw bytes, or select a codec to work with Python values.
 This independent SDK connects to a Freenet node over WebSockets.
 It targets the FlatBuffers interface of
 [@freenetorg/freenet-stdlib 0.4.0](https://www.npmjs.com/package/@freenetorg/freenet-stdlib/v/0.4.0).
-Tests use a local WebSocket server and frames from the TypeScript SDK.
-Compatibility with a live node is unverified. The SDK does not support
-Hyphanet, delegates, related contract updates, or contract compilation.
+It also supports the native query and stream formats of freenet-stdlib
+0.12.4. This SDK does not support Hyphanet.
+
+## Guides in the source distribution
+
+| Task | Guide |
+| --- | --- |
+| Supply dependencies or update a contract | `docs/related.md` |
+| Subscribe, read changes and unsubscribe | `docs/subscriptions.md` |
+| Register a delegate and send a message | `docs/delegates.md` |
+| Read large states in blocks | `docs/streaming.md` |
+| Inspect a node | `docs/node.md` |
+| Build Rust modules from Python | `docs/wasm.md` |
+
+Use Python for client code and build automation. Edit the generated Rust
+source for contract validation, merge logic and private delegate logic.
+Rust is optional if you already have compiled modules.
+
+The low-level `wire.update` function now requires `code_hash`. Use
+`wire.code_hash(code)` with the raw WASM bytes. The high-level client
+can fetch the code and cache the verified hash automatically.
 
 ## Install
 
@@ -161,3 +179,22 @@ requests. A missing contract raises `ContractNotFound`, a subclass of
 
 For build instructions and package checks, see `RELEASE.md` in the
 source distribution.
+
+## Verify on a local node
+
+The unit tests use local sockets and TypeScript and Rust fixtures.
+For a live test, use a disposable Freenet 1.0.1 node. The test publishes
+one contract and registers and removes a delegate. It leaves the contract
+in the test store. Do not use a production node.
+
+With Cargo and the WASM target installed, run the following command.
+Replace 18759 with the WebSocket port of your local test node.
+
+```sh
+python -m tests.live --port 18759
+```
+
+This checks deployment, code retrieval, deltas, notifications, explicit
+removal of subscriptions, native state reads and delegate messages.
+It does not test propagation between peers. Local mode can reject node
+diagnostics. See `check.yml.example` for fixture generation commands.

@@ -1,0 +1,66 @@
+"""Check ordered chunks, early close and invalid lengths."""
+
+from contextlib import aclosing
+from struct import pack
+import unittest
+from unittest.mock import AsyncMock
+
+from websockets.asyncio.server import serve
+
+from freenet.node import Node
+from freenet.streaming import payloads
+from freenet.wire import ProtocolError
+
+
+KEY = bytes(range(32))
+BODY = pack("<III32s32s?Q", 0, 0, 0, KEY, bytes(32), False, 6) + b"abcdef"
+HEADER = pack("<IIIQI", 0, 5, 1, len(BODY), 1)
+
+
+def chunk(n, data):
+    return pack("<IIIIIQ", 0, 4, 1, n, 3, len(data)) + data
+
+
+class StreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_native(self):
+        requests = []
+        chunks = [chunk(0, BODY[:4]), chunk(1, BODY[4:-3]),
+                  chunk(2, BODY[-3:])]
+
+        async def handler(ws):
+            requests.append(await ws.recv())
+            for frame in ([HEADER] + chunks if len(requests) == 1 else [BODY]):
+                await ws.send(frame)
+
+        async with serve(handler, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            async with Node(f"ws://127.0.0.1:{port}") as node:
+                parts = [part async for part in node.state_chunks(KEY)]
+                self.assertEqual(parts, [b"abc", b"def"])
+                async with aclosing(node.state_chunks(KEY)) as stream:
+                    self.assertEqual(await anext(stream), b"abcdef")
+                self.assertFalse(node._sockets)
+        self.assertEqual(requests, [pack("<II", 1, 2) + KEY + bytes(3)] * 2)
+
+    async def test_invalid(self):
+        first = chunk(0, b"one")
+        for frames in ([HEADER, HEADER], [first, first], [HEADER, BODY],
+                       [chunk(1, BODY)], [first[:-1]], [chunk(0, BODY * 2)]):
+            with self.assertRaises(ProtocolError):
+                async for _ in payloads(AsyncMock(side_effect=frames), 100):
+                    pass
+
+    async def test_header_identity(self):
+        meta = pack("<IIIQI", 0, 5, 1, len(BODY), 0)
+        valid = meta + KEY + bytes(33)
+        data = pack("<IIIIIQ", 0, 4, 1, 0, 1, len(BODY)) + BODY
+        receive = AsyncMock(side_effect=[valid, data])
+        self.assertEqual([x async for x in payloads(receive, 100, KEY)],
+                         [BODY])
+        for header, key in [(valid, None), (valid, bytes(32)),
+                            (valid[:-1] + b"\1", KEY),
+                            (valid[:-1] + b"\2", KEY)]:
+            receive = AsyncMock(side_effect=[header, data])
+            with self.assertRaises(ProtocolError):
+                async for _ in payloads(receive, 100, key):
+                    pass
