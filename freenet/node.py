@@ -1,6 +1,6 @@
 """Read node reports with the native protocol of freenet-stdlib 0.12.4."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import dataclass
 from ipaddress import ip_address
@@ -197,7 +197,9 @@ class Node(Transport):
     async def neighbor_hosting(self) -> NeighborHostingInfo:
         return await self._query(3)
 
-    async def state_chunks(self, key: bytes | str) -> AsyncIterator[bytes]:
+    async def state_chunks(
+        self, key: bytes | str,
+    ) -> AsyncGenerator[bytes, None]:
         """Read a state in order. Discard partial output on any error."""
         key = decode_key(key)
         async with self._slots:

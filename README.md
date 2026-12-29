@@ -171,7 +171,7 @@ format. Check the state before you repeat a write after a timeout.
 Use one event loop per client. The default pool permits four concurrent
 requests. Each subscription uses a separate connection. The default
 30-second timeout includes the wait for a pool slot. For a subscription,
-the timeout applies only until the first response. Set `pool_size`,
+the timeout covers setup and confirmation. Set `pool_size`,
 `timeout`, and `max_size` on `Client` to change the limits.
 
 Handle `asyncio.TimeoutError` for timeouts, `TransportError` for connection
@@ -189,7 +189,7 @@ For a live test, use a disposable Freenet 1.0.1 node. The test publishes
 one contract and registers and removes a delegate. It leaves the contract
 in the test store. Do not use a production node.
 
-With Cargo and the WASM target installed, run the following command.
+Install Cargo and the WASM target. Run this in the source directory.
 Replace 18759 with the WebSocket port of your local test node.
 
 ```sh
