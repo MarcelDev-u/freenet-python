@@ -84,7 +84,8 @@ impl DelegateInterface for PythonDelegate {
     ) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
         match message {
             InboundDelegateMsg::ApplicationMessage(mut msg) => {
-                msg.payload = process_message(&msg.payload, parameters.as_ref())
+                msg.payload =
+                    process_message(&msg.payload, parameters.as_ref())
                     .ok_or_else(|| {
                         DelegateError::Other("Invalid input".into())
                     })?;
