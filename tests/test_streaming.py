@@ -49,3 +49,18 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ProtocolError):
                 async for _ in payloads(AsyncMock(side_effect=frames), 100):
                     pass
+
+    async def test_header_identity(self):
+        meta = pack("<IIIQI", 0, 5, 1, len(BODY), 0)
+        valid = meta + KEY + bytes(33)
+        data = pack("<IIIIIQ", 0, 4, 1, 0, 1, len(BODY)) + BODY
+        receive = AsyncMock(side_effect=[valid, data])
+        self.assertEqual([x async for x in payloads(receive, 100, KEY)],
+                         [BODY])
+        for header, key in [(valid, None), (valid, bytes(32)),
+                            (valid[:-1] + b"\1", KEY),
+                            (valid[:-1] + b"\2", KEY)]:
+            receive = AsyncMock(side_effect=[header, data])
+            with self.assertRaises(ProtocolError):
+                async for _ in payloads(receive, 100, key):
+                    pass
