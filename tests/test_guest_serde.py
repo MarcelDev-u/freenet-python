@@ -92,6 +92,30 @@ class GuestCodecTests(unittest.TestCase):
         self.assertEqual(codec.encode(Status.Ready), pack("<I", 1))
         self.assertIs(codec.decode(pack("<I", 0)), Status.Idle)
 
+    def test_singleton_tuple(self):
+        for codec in ("BincodeEncoder", "JsonEncoder"):
+            for name in ("tuple", "Tuple"):
+                source = f"codec = {codec}({name}[U8])"
+                self.assertEqual(_serde_build.lower(source),
+                                 _serde_build.lower(source.replace(
+                                     "U8]", "U8,]")))
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY"), "needs Zig")
+    def test_guest_singleton_tuple(self):
+        source = """
+from freenet import BincodeEncoder, JsonEncoder
+from freenet.serde import U8
+
+binary = BincodeEncoder(tuple[U8])
+text = JsonEncoder(tuple[U8])
+
+def process(data):
+    return text.encode(binary.decode(data))
+"""
+        with TemporaryDirectory() as tmp:
+            module = build(Path(tmp), source, "delegate")
+            self.assertEqual(process(module, b"\x05"), b"[5]")
+
     def test_nested_annotations(self):
         for schema in ("Optional[Optional[U8]]", "(U8 | None) | None",
                        "Optional[U8 | None]", "Option[U8] | None",
