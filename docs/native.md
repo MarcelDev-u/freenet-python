@@ -75,7 +75,15 @@ applies to each receive operation and to the transmission of one request.
 The session accepts chunks from several replies on one socket. The
 SDK holds chunks that arrive early until it can yield them in index
 order. Duplicate indices cause a protocol error. The SDK delivers
-replies in the order of their first frame.
+replies in the order of their first frame by default.
+
+Use `await session.recv(first_complete=True)` to read a complete reply
+without waiting for earlier streams to finish. For example, a short
+reply can arrive between two chunks of a GET. The session returns the
+short reply and keeps the partial GET for a later read. If several
+replies are already complete, the earliest first frame wins. This
+option also works on `recv_stream()`. It buffers the entire selected
+reply before yielding its first part.
 
 ## Read independent replies
 
@@ -83,6 +91,11 @@ Call `await session.next_stream()` to get a `NativeStream` after the
 first frame. A short reply also gets a handle. Claim one reply at a
 time. Each handle can have its own reader. No background task reads
 the socket.
+
+Use `await session.next_stream(header_only=True)` only when you expect
+a stream header. This skips short replies and chunks without a header.
+The session keeps those replies for later reads. Both selectors share
+the queue limits and timeout described below.
 
 ```python
 from contextlib import aclosing

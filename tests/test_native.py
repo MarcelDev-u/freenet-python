@@ -357,3 +357,45 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await task
             await asyncio.wait_for(self.done.wait(), 2)
+
+    async def test_first_complete(self):
+        first, last = chunks(PEERS)
+        self.events = [first, FRAMES["get_header"], OK, FRAMES["get_chunk"]]
+        async with self.session as session:
+            await session.send(QUERY)
+            self.assertEqual(await session.recv(first_complete=True), OK)
+            answer = await session.recv(first_complete=True)
+            self.assertEqual(answer, FRAMES["fetched"])
+            self.events = [last]
+            await session.send(QUERY)
+            self.assertEqual(await session.recv(), PEERS)
+            self.assertFalse(session._inbox.active)
+
+    async def test_first_error(self):
+        self.events = [FRAMES["raw_header"], pack("<II", 1, 4), block(9, OK)]
+        async with self.session as session:
+            await session.send(QUERY)
+            with self.assertRaises(NodeError):
+                await session.recv(first_complete=True)
+            self.assertEqual(await session.recv(), OK)
+
+    async def test_header_only(self):
+        self.events = [PEERS, block(2, OK), FRAMES["raw_header"]]
+        async with self.session as session:
+            await session.send(QUERY)
+            stream = await session.next_stream(header_only=True)
+            self.assertEqual(stream.header.content, "raw")
+            self.events = [block(9, OK)]
+            await session.send(QUERY)
+            self.assertEqual(await stream.assemble(), OK)
+            self.assertEqual(await session.recv(), PEERS)
+            self.assertEqual(await session.recv(), OK)
+
+    async def test_header_limit(self):
+        self.events = [OK] * 9
+        async with self.session as session:
+            await session.send(QUERY)
+            with self.assertRaisesRegex(ProtocolError, "Too many"):
+                await session.next_stream(header_only=True)
+            with self.assertRaises(TransportError):
+                await session.recv()
