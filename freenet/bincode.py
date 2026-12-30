@@ -64,9 +64,13 @@ def _put_fields(code: bytes, state: bytes, parameters: bytes,
     return fields
 
 
-def update(key: Key, data: bytes, *, code_hash: bytes, delta: bool = False,
+def update(key: Key, data: bytes, *, code_hash: bytes | None = None,
+           delta: bool = False,
            extra_delta: bytes | None = None,
            related_to: Key | None = None) -> bytes:
+    code_hash = wire._update_hash(key, code_hash)
+    if code_hash is None:
+        raise ValueError("Supply the contract code hash")
     fields = _update_fields(data, delta, extra_delta, related_to)
     return b"".join((pack("<II", 1, 1), decode_key(key),
                      decode_key(code_hash), *fields))
