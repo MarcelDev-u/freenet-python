@@ -287,6 +287,12 @@ class InvalidUpdate(ContractError):
     tag = 1
 
 
+class InvalidUpdateWithInfo(InvalidUpdate):
+    """Preserve the reason field even when the reason is empty."""
+
+    tag = 2
+
+
 class InvalidState(ContractError):
     tag = 3
 

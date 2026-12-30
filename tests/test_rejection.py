@@ -14,6 +14,7 @@ from tests.test_batch import RUN, batch
 
 SOURCE = """
 from freenet.guest import InvalidUpdate, InvalidDelta, Deser, Other
+from freenet.guest import InvalidUpdateWithInfo, InvalidState
 
 
 def validate(state):
@@ -23,6 +24,10 @@ def validate(state):
 def update(state, data, delta):
     if data == b"e":
         raise InvalidUpdate("")
+    if data == b"i":
+        raise InvalidUpdateWithInfo("")
+    if data == b"s":
+        raise InvalidState()
     if data == b"x":
         raise InvalidUpdate("Insufficient balance")
     if data == b"y":
@@ -63,15 +68,16 @@ class RejectionTests(unittest.TestCase):
                 module = file.with_suffix(".wasm")
                 module.write_bytes(wasm.build_file(file, backend=backend))
                 for key, tag, msg in [(b"x", 2, "Insufficient balance"),
-                                      (b"e", 1, ""),
-                                      (b"y", 4, ""), (b"d", 0, "format"),
+                                      (b"e", 1, None), (b"i", 2, ""),
+                                      (b"s", 3, None),
+                                      (b"y", 4, None), (b"d", 0, "format"),
                                       (b"z", 5, "żółć")]:
                     raw = batch([(None, None, key)])
                     actual = subprocess.check_output(
                         ["node", "-e", RUN, str(module), "00", "30",
                          raw.hex()])
                     expected = pack("<II", 1, tag)
-                    if msg:
+                    if msg is not None:
                         data = msg.encode()
                         expected += pack("<Q", len(data)) + data
                     self.assertEqual(actual, expected, backend)
