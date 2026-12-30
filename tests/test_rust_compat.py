@@ -58,5 +58,6 @@ class CompatibilityTests(unittest.TestCase):
             info = wasm.inspect_manifest(code)
             self.assertEqual(wasm.load_versioned(data), (code, version))
             self.assertEqual(info.lifecycle, tuple(manifest["lifecycle"]))
-            self.assertEqual(info.capabilities, tuple(manifest["capabilities"]))
+            caps = tuple(manifest["capabilities"])
+            self.assertEqual(info.capabilities, caps)
             self.assertEqual(info.effective_wakeups(), dict(schedule))
