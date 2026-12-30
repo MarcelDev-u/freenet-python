@@ -158,3 +158,18 @@ API 0.0.1. Use `code, version = wasm.load_versioned(path)` with a
 `pathlib.Path` or the file bytes. The SDK checks the version and the
 stored BLAKE3 hash. This check detects damaged data. It cannot verify
 the publisher or validate the instructions. Use raw code for deployment.
+
+## Check host imports
+
+Use `freenet.host_imports.DECLARED_HOST_IMPORTS` for the names declared
+by freenet-stdlib 0.12.4. Each entry has a `module` and a `name`.
+Use `inspect_imports(code)` in the same module to list actual imports
+before loading a guest. Supply raw WASM bytes with function imports
+only. Other import kinds raise `ValueError`. This check reads names.
+It does not validate function signatures or check a running node.
+
+```python
+from freenet.host_imports import DECLARED_HOST_IMPORTS, inspect_imports
+
+unknown = set(inspect_imports(code)).difference(DECLARED_HOST_IMPORTS)
+```
