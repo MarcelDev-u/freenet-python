@@ -145,6 +145,40 @@ fn main() {
             ],
         },
     );
+    let fetched = HostResponse::ContractResponse(ContractResponse::GetResponse {
+        key,
+        contract: Some(contract.clone()),
+        state: state.clone(),
+    });
+    let body = bincode::serialize(&Ok::<_, ClientError>(fetched)).unwrap();
+    reply(
+        "get_header",
+        HostResponse::StreamHeader {
+            stream_id: 7,
+            total_bytes: body.len() as u64,
+            content: StreamContent::GetResponse {
+                key,
+                includes_contract: true,
+            },
+        },
+    );
+    reply(
+        "get_chunk",
+        HostResponse::StreamChunk {
+            stream_id: 7,
+            index: 0,
+            total: 1,
+            data: body.into(),
+        },
+    );
+    reply(
+        "raw_header",
+        HostResponse::StreamHeader {
+            stream_id: 9,
+            total_bytes: 8,
+            content: StreamContent::Raw,
+        },
+    );
     use ContractResponse::*;
     reply(
         "fetched",

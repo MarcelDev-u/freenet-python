@@ -35,6 +35,11 @@ def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
     remaining = 2 ** 20
     while todo:
         module, children = todo.pop()
+        if module == "freenet.typed" or (
+                module == "freenet" and children == ("typed",)):
+            typed = Path(__file__).with_name("typed.py")
+            found["freenet.typed"] = typed.read_text(encoding="utf-8"), False
+            module = "freenet.guest"
         if module == "freenet.guest" or (
                 module == "freenet" and children == ("guest",)):
             # Exclude the desktop package initializer and its dependencies.

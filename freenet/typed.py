@@ -1,0 +1,156 @@
+"""Use independent codecs for contract fields and their updates."""
+
+from freenet.guest import Requirements, pack, unpack
+
+
+class Codec:
+    """Adapt an encoder and decoder for use on the client and in WASM."""
+
+    def __init__(self, encode, decode):
+        self.encode = encode
+        self.decode = decode
+
+
+def _identity(data):
+    return data
+
+
+RAW = Codec(_identity, _identity)
+
+
+class Change:
+    """Keep the difference between absent data and a decoded empty value."""
+
+    def __init__(self, key, state, delta, state_codec, delta_codec):
+        self.related_to = key
+        self.has_state = state is not None
+        self.has_delta = delta is not None
+        self.state = state_codec.decode(state) if self.has_state else None
+        self.delta = delta_codec.decode(delta) if self.has_delta else None
+
+
+class Context:
+    """Supply the original record and decoded parameters to each field."""
+
+    def __init__(self, record, parameters):
+        self.record = record
+        self.parameters = parameters
+
+
+class Field:
+    """Pair a component with its state, summary and delta formats."""
+
+    def __init__(self, component, state=None, summary=None, delta=None):
+        self.component = component
+        state = RAW if state is None else state
+        self.state = state
+        self.summary = state if summary is None else summary
+        self.delta = state if delta is None else delta
+
+
+class _Record:
+    def __init__(self, fields, kind):
+        self.codecs = {}
+        for name, field in fields.items():
+            self.codecs[name] = getattr(field, kind)
+
+    def encode(self, record):
+        if len(record) != len(self.codecs):
+            raise ValueError("Check the record fields")
+        return pack(*[c.encode(record[k]) for k, c in self.codecs.items()])
+
+    def decode(self, data):
+        values = unpack(data, len(self.codecs))
+        result = {}
+        for i, name in enumerate(self.codecs):
+            result[name] = self.codecs[name].decode(values[i])
+        return result
+
+
+class Contract:
+    """Compose components in field order. Keep the order across versions."""
+
+    def __init__(self, fields, parameters=None, related=None):
+        if not fields:
+            raise ValueError("Supply at least one field")
+        self.fields = fields.copy()
+        self.parameters = RAW if parameters is None else parameters
+        self.related = {} if related is None else related.copy()
+        self.state = _Record(self.fields, "state")
+        self.summary = _Record(self.fields, "summary")
+        self.delta = _Record(self.fields, "delta")
+
+    def _context(self, state, parameters):
+        if parameters is None:
+            parameters = b""
+        return Context(self.state.decode(state),
+                       self.parameters.decode(parameters))
+
+    def validate(self, state, parameters=None):
+        try:
+            ctx = self._context(state, parameters)
+            for name, field in self.fields.items():
+                if field.component.validate(ctx.record[name], ctx) is not True:
+                    return False
+            return True
+        except ValueError:
+            return False
+
+    def _changes(self, updates):
+        changes = {name: [] for name in self.fields}
+        for item in updates:
+            key = item.related_to
+            if key is not None:
+                if key not in self.related:
+                    raise ValueError("Unknown related contract")
+                state, delta = self.related[key]
+                related = Change(key, item.state, item.delta, state, delta)
+                for name in changes:
+                    changes[name].append(related)
+                continue
+            states = self._split(item.state)
+            deltas = self._split(item.delta, True)
+            for i, name in enumerate(self.fields):
+                field = self.fields[name]
+                changes[name].append(Change(None, states[i], deltas[i],
+                                            field.state, field.delta))
+        return changes
+
+    def _split(self, data, delta=False):
+        if data is None or (delta and data == b""):
+            return [data] * len(self.fields)
+        return unpack(data, len(self.fields))
+
+    def update_batch(self, state, updates, parameters=None):
+        ctx = self._context(state, parameters)
+        changes = self._changes(updates)
+        requests = {}
+        result = {}
+        for name, field in self.fields.items():
+            value = field.component.merge(ctx.record[name],
+                                          tuple(changes[name]), ctx)
+            if isinstance(value, Requirements):
+                # Core can retry the batch only once. Ask for all keys now.
+                for key, subscribe in value.requests:
+                    requests[key] = subscribe or requests.get(key, False)
+            else:
+                result[name] = value
+        if requests:
+            return Requirements(list(requests.items()))
+        return self.state.encode(result)
+
+    def summarize(self, state, parameters=None):
+        ctx = self._context(state, parameters)
+        values = {}
+        for name, field in self.fields.items():
+            values[name] = field.component.summarize(ctx.record[name], ctx)
+        return self.summary.encode(values)
+
+    def get_delta(self, state, summary, parameters=None):
+        ctx = self._context(state, parameters)
+        known = self.summary.decode(summary) if summary else {}
+        values = {}
+        for name, field in self.fields.items():
+            values[name] = field.component.delta(ctx.record[name],
+                                                 known.get(name), ctx)
+        return self.delta.encode(values)

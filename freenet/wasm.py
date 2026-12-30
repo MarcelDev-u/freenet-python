@@ -8,6 +8,10 @@ import subprocess
 from tempfile import TemporaryDirectory
 from typing import Literal
 
+from . import manifest
+
+inspect_manifest = manifest.inspect_manifest
+
 
 Backend = Literal["rust", "static", "embedded", "pocketpy"]
 Profile = Literal["release", "dev", "size", "speed"]
@@ -277,3 +281,26 @@ def _cargo(directory: Path, options: list[str], locked: bool,
     if not code.startswith(b"\0asm\x01\0\0\0"):
         raise ValueError("Invalid WASM header")
     return code
+
+
+def pack_versioned(code: bytes, version: str = "0.0.1") -> bytes:
+    """Add the Freenet API version and code hash to raw module bytes."""
+    from .wire import code_hash
+    if version != "0.0.1":
+        raise ValueError(f"Unsupported WASM API version {version}")
+    return bytes(8) + code_hash(code) + code
+
+
+def load_versioned(data: bytes | Path) -> tuple[bytes, str]:
+    """Read a contract or delegate and verify its stored code hash."""
+    from .wire import code_hash
+    if isinstance(data, Path):
+        data = data.read_bytes()
+    if len(data) < 40:
+        raise ValueError("Incomplete versioned WASM header")
+    if data[:8] != bytes(8):
+        raise ValueError("Unsupported WASM API version")
+    code = data[40:]
+    if data[8:40] != code_hash(code):
+        raise ValueError("Incorrect WASM code hash")
+    return code, "0.0.1"

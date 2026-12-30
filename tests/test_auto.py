@@ -52,7 +52,8 @@ class AutoBuild(unittest.TestCase):
         backend.return_value.prepare.return_value = files
         helper = self.root / "rules.py"
         helper.write_text("def identity(x): return x[:]")
-        for source in (GUEST, "from rules import identity\n"
+        host = "def process(m,p,ctx): return bytes([x for x in ctx.read()])"
+        for source in (GUEST, host, "from rules import identity\n"
                        "def process(x): return identity(x)"):
             with self.subTest(source=source):
                 backend.reset_mock()

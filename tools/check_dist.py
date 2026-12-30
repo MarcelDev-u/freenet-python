@@ -22,7 +22,7 @@ def run(*args, cwd):
 
 
 def check_files(wheel, source):
-    package = {"freenet/py.typed"}
+    package = {"freenet/py.typed", "freenet/typed.pyi"}
     modules = (ROOT / "freenet").glob("*.py")
     package.update(f"freenet/{p.name}" for p in modules)
     required = package | {

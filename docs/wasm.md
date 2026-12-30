@@ -98,8 +98,10 @@ Use `freenet` to run the node.
 | Run loops and package imports | [pocketpy](pocketpy.md) | PocketPy and bundled source |
 | Link [C or C++](native-hooks.md) | static or embedded | Native hooks compiled to WASM |
 | Check [related states](related.md#write-related-hooks-in-python) | static, embedded or pocketpy | Contract hooks |
-| Use [delegate host calls](delegate-host.md) | static or embedded | A delegate with access to the host |
+| Use [delegate host calls](delegate-host.md) | static, embedded or pocketpy | A delegate with access to the host |
 | Compose [typed records](models.md) | static or embedded | Field merge rules |
+| Handle [update batches](related.md#process-a-complete-update-batch-with-pocketpy) | pocketpy | All changes in one call |
+| Use [typed components](typed.md) | pocketpy | State, summary and delta codecs |
 | Compose [custom components](components.md) | pocketpy | Nested contract hooks |
 | Use [a Rust hook](hybrid.md) | static or embedded | Compiled Rust for the selected hook |
 | Use the full Rust interface | rust (default) | Your Rust implementation |
@@ -148,3 +150,11 @@ Cargo can reuse compiled dependencies. The final crate builds on each
 call. Use the bytes returned by `wasm.build` or `wasm.build_file`, or
 the file written by the CLI. A shared target directory can contain
 older modules. Keep each project's sources unchanged during a build.
+
+## Exchange versioned modules
+
+Use `wasm.pack_versioned(code)` for a contract or delegate that uses
+API 0.0.1. Use `code, version = wasm.load_versioned(path)` with a
+`pathlib.Path` or the file bytes. The SDK checks the version and the
+stored BLAKE3 hash. This check detects damaged data. It cannot verify
+the publisher or validate the instructions. Use raw code for deployment.

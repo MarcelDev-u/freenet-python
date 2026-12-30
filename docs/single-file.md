@@ -107,8 +107,8 @@ module = wasm.build_file("delegate.py", kind="delegate", backend="auto")
 The SDK checks the syntax and required hooks. It tries static translation
 first. If translation fails, for example on a list comprehension or an
 unsupported import, the SDK tries PocketPy. Use a project for Rust or
-native hooks. Delegates that use the host context require static compilation
-in this mode. The SDK never changes compilers after a Cargo failure.
+native hooks. Both compilers support delegate host calls.
+The SDK never changes compilers after a Cargo failure.
 
 PocketPy requires Zig 0.14.1. Install the SDK with the `wasm` extra or
 set `FREENET_ZIG` to the executable. The first PocketPy build downloads

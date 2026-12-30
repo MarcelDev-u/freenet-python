@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from . import _freeze, _hooks
+from . import _batch, _freeze, _hooks
 
 
 _BRIDGE = """#include <time.h>
@@ -23,11 +23,13 @@ static char *load(const char *path, int *size) {
     if (size) *size = n;
     return result;
 }
+/* CONTRACT_CALLS */
 static int started;
 int fp_start(const char *code) {
     if (!started) { py_initialize(); started=1; }
     else py_resetvm();
     py_callbacks()->importfile = load;
+    /* CONTRACT_SETUP */
     return py_exec(code,"contract.py",EXEC_MODE,NULL);
 }
 void fp_bytes(int i, const unsigned char *ptr, int n) {
@@ -101,7 +103,10 @@ def _quote(text: str) -> str:
 
 
 def _bridge(source: str, root: Path) -> str:
-    modules = _freeze.sources(ast.parse(source), root)
+    tree = ast.parse(source)
+    if _batch.enabled(tree):
+        tree.body.extend(ast.parse(_batch.SHIM).body)
+    modules = _freeze.sources(tree, root)
     cases = []
     for name, (body, package) in sorted(modules.items()):
         file = name.replace(".", "/") + ("/__init__.py" if package else ".py")
@@ -129,6 +134,7 @@ def _entry(fn: ast.FunctionDef, inputs: tuple[str, ...]) -> str:
             else:
                 args.append(f"fp_bytes({i}, {name}.as_ptr(), {name}.len());")
     symbol = "process_message" if fn.name == "process" else fn.name
+    target = "_sdk_batch" if fn.name == "update_batch" else fn.name
     predicate = fn.name in _hooks.PREDICATES
     result = "bool" if predicate else "Vec<u8>"
     extract = ("match n { 0 => Some(false), 1 => Some(true), _ => None }"
@@ -144,7 +150,7 @@ fn {symbol}({', '.join(signature)}) -> Option<{result}> {{
         if fp_start(SRC.as_ptr()) == 0 {{ return None; }}
         {setup}
         let mut ptr = std::ptr::null();
-        let n = fp_call(b"{fn.name}\\0".as_ptr(), {len(args)},
+        let n = fp_call(b"{target}\\0".as_ptr(), {len(args)},
                         {int(predicate)}, &mut ptr);
         {extract}
     }}
@@ -156,7 +162,7 @@ def translate(source: str, kind: str) -> str:
     if len(source.encode()) > 2 ** 20:
         raise ValueError("Supply at most 1 MiB of Python source")
     tree = ast.parse(source)
-    signatures = _hooks.SIGNATURES[kind]
+    signatures = _batch.signatures(tree, kind)
     found = {}
     for fn in tree.body:
         if isinstance(fn, ast.FunctionDef) and fn.name in signatures:
@@ -164,14 +170,26 @@ def translate(source: str, kind: str) -> str:
                 raise ValueError(f"Duplicate hook {fn.name}")
             if _hooks.rust_stub(fn):
                 raise ValueError("Select static or embedded for a Rust hook")
+            if (kind == "delegate"
+                    and len(fn.args.args + fn.args.posonlyargs) >= 3):
+                from . import _pocket_host
+                if sum(isinstance(f, ast.FunctionDef) and f.name == "process"
+                       for f in tree.body) > 1:
+                    raise ValueError("Duplicate hook process")
+                return _pocket_host.translate(fn) + _RUNTIME
             found[fn.name] = _entry(fn, signatures[fn.name])
     missing = signatures.keys() - found.keys() - _hooks.RELATED.keys()
     if missing:
         raise ValueError("Missing hooks: " + ", ".join(sorted(missing)))
-    wrapper = (_hooks.contract(found) if kind == "contract"
-               else _hooks.DELEGATE)
+    batch = "update_batch" in found
+    if kind == "contract":
+        wrapper = _hooks.contract(found, update=_batch.UPDATE if batch else "")
+    else:
+        wrapper = _hooks.DELEGATE
+    shim = f'r#"{_batch.SHIM}"#, ' if batch else ""
     runtime = _RUNTIME + (
-        f'static SRC: &str = concat!(include_str!("../{kind}.py"), "\\0");\n')
+        f'static SRC: &str = concat!(include_str!("../{kind}.py"), '
+        f'{shim}"\\0");\n')
     return wrapper + runtime + "".join(found.values())
 
 
@@ -193,9 +211,14 @@ def prepare(directory: str | Path, *, root: Path | None = None,
         raise ValueError("Supply either contract.py or delegate.py")
     kind = kinds[0]
     source = (path / f"{kind}.py").read_text(encoding="utf-8")
-    from . import _pocket_build
+    from . import _contract_host, _pocket_build
     code = translate(source, kind)
-    bridge = _bridge(source, root or path)
+    dependencies, names = _contract_host.select(source, kind)
+    bridge = _bridge(dependencies, root or path)
+    code, bridge = _contract_host.bind(names, code, bridge)
+    if kind == "delegate":
+        from . import _pocket_host
+        bridge += _pocket_host.BRIDGE
     target = path / "src/lib.rs"
     if not target.is_file() or target.read_text(encoding="utf-8") != code:
         target.write_text(code, encoding="utf-8")

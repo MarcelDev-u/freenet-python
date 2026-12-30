@@ -10,6 +10,11 @@ from . import _delegate_events as events, _hooks
 
 # Each entry specifies the result, argument count and Rust expression.
 _CALLS = {
+    "log": ("bool", 1, "{{ freenet_stdlib::log::info("
+            "std::str::from_utf8({0}).ok()?); true }}"),
+    "now_ms": ("int", 0, "freenet_stdlib::time::now().timestamp_millis()"),
+    "random_bytes": ("bytes", 1, "freenet_stdlib::rand::rand_bytes("
+                     "u16::try_from({0}).ok()? as u32)"),
     "web_app": ("bytes", 0,
                 "match &_origin {{ Some(MessageOrigin::WebApp(id)) => "
                 "id.as_bytes().to_vec(), _ => Vec::new() }}"),
@@ -98,8 +103,9 @@ class _Program:
             args = []
             for arg in node.args:
                 actual, code = self.expression(arg)
-                if actual != "bytes":
-                    _fail(arg, "Expected bytes")
+                expected = "int" if attr.attr == "random_bytes" else "bytes"
+                if actual != expected:
+                    _fail(arg, f"Expected {expected}")
                 args.append(code)
             return kind, template.format(*args)
         kind, code = self.expression(node)
@@ -181,7 +187,7 @@ class _Program:
                   and isinstance(stmt.value, ast.Call)
                   and isinstance(stmt.value.func, ast.Attribute)
                   and stmt.value.func.attr in {"write", "clear", "set_secret",
-                                               "remove_secret"}):
+                                               "remove_secret", "log"}):
                 _, code = self.value(stmt.value)
                 lines.append(f"if !{code} {{ return None; }}")
             elif (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
