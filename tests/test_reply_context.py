@@ -57,7 +57,8 @@ class ReplyContextTests(unittest.TestCase):
     def compare(self, program, messages, *args):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "Cargo.toml").write_text(CRATE)
+            (root / "Cargo.toml").write_text(CRATE.replace(
+                "sdk-compat", "sdk-reply-context"))
             (root / "src").mkdir()
             shutil.copyfile(Path(__file__).with_name("reply_context.rs"),
                             root / "src/main.rs")

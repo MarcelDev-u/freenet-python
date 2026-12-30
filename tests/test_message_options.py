@@ -51,7 +51,8 @@ class MessageTests(unittest.TestCase):
     def test_frames(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "Cargo.toml").write_text(CRATE)
+            (root / "Cargo.toml").write_text(CRATE.replace(
+                "sdk-compat", "sdk-message-options"))
             (root / "src").mkdir()
             shutil.copyfile(Path(__file__).with_name("message_options.rs"),
                             root / "src/main.rs")

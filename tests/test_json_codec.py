@@ -34,7 +34,8 @@ class JsonTests(unittest.TestCase):
     def test_rust(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "Cargo.toml").write_text(CRATE)
+            (root / "Cargo.toml").write_text(CRATE.replace(
+                "sdk-compat", "sdk-json-codec"))
             (root / "src").mkdir()
             (root / "src/main.rs").write_text("""
 use freenet_stdlib::prelude::{Encoder, JsonEncoder};
