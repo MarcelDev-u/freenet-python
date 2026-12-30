@@ -132,13 +132,28 @@ fn main() {
                 .collect::<Vec<_>>()
         };
     }
+    let mut changed_inputs = inputs.clone();
+    let mut changed_outputs = outputs.clone();
+    for event in &mut changed_inputs {
+        if let Some(ctx) = event.get_mut_context() {
+            ctx.append(&mut vec![42]);
+        }
+    }
+    for action in &mut changed_outputs {
+        if let Some(ctx) = action.get_mut_context() {
+            ctx.replace(vec![42]);
+        }
+    }
     println!(
         "{}",
         serde_json::json!([
             frames!(inputs),
             frames!(outputs),
             frames!(origins),
-            frames!(results)
+            frames!(results),
+            frames!(changed_inputs),
+            frames!(changed_outputs),
+            outputs.iter().map(Out::processed).collect::<Vec<_>>(),
         ])
     );
 }
