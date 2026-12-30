@@ -257,6 +257,7 @@ def process(data, params, ctx, event):
         number = ctx.request_id()
         if number == 7:
             return data
+        return None
     return None
 ```
 
