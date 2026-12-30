@@ -1,0 +1,137 @@
+"""Exchange bincode values with compiled contract and delegate hooks."""
+
+import os
+from pathlib import Path
+import shutil
+from struct import pack
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+from freenet import BincodeEncoder, _serde_build, bincode, wasm
+from tests.serde_record import CODEC
+from tests.test_batch import RUN as CONTRACT_RUN, batch
+from tests.test_delegate_lifecycle import RUN
+from tests.test_serde import SAMPLE, rust_exchange
+
+
+DELEGATE = """
+from serde_record import CODEC
+
+
+def process(message):
+    try:
+        record = CODEC.decode(message)
+        record.flags[1] = True
+        return CODEC.encode(record)
+    except ValueError:
+        return b"rejected"
+"""
+CONTRACT = """
+from serde_record import CODEC
+
+
+def validate(state):
+    return len(state) > 0
+
+
+def update(state, data, delta):
+    record = CODEC.decode(data)
+    record.flags[1] = True
+    return CODEC.encode(record)
+
+
+def summarize(state): return state
+
+
+def get_delta(state, summary): return state
+"""
+SIMPLE = """
+from freenet import BincodeEncoder
+
+codec = BincodeEncoder(bytes)
+
+def process(data, params):
+    return codec.decode(data)
+"""
+
+
+def build(root, source, kind):
+    entry = root / (kind + ".py")
+    entry.write_text(source)
+    target = entry.with_suffix(".wasm")
+    target.write_bytes(wasm.build_file(entry, kind=kind, backend="pocketpy"))
+    return str(target)
+
+
+def process(module, payload):
+    output = subprocess.check_output(["node", "-e", RUN, module],
+                                     input=bincode._inbound(payload))
+    reply = bincode._Reply(output)
+    if reply.u32():
+        raise ValueError("Delegate rejected the input")
+    message, = reply.many(reply.message)
+    return message.payload
+
+
+class GuestCodecTests(unittest.TestCase):
+    def test_schema(self):
+        with self.assertRaisesRegex(ValueError, "numeric width"):
+            _serde_build.lower("codec = BincodeEncoder(list[int])")
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY") == "1"
+                         and shutil.which("node"), "needs Zig and Node.js")
+    def test_bytes(self):
+        with TemporaryDirectory() as tmp:
+            module = build(Path(tmp), SIMPLE, "delegate")
+            self.assertEqual(process(module, bytes(8)), b"")
+            self.assertEqual(process(module, pack("<Q", 2) + b"ab"), b"ab")
+            with self.assertRaises(ValueError):
+                process(module, bytes([255]) * 8)
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY") == "1"
+                         and shutil.which("node"), "needs Zig and Node.js")
+    def test_chained_constructor(self):
+        source = """
+from freenet import BincodeEncoder
+
+
+def process(message):
+    keys = BincodeEncoder(list[bytes], max_items=2).decode(message)
+    return BincodeEncoder(list[bytes]).encode(keys)
+"""
+        codec = BincodeEncoder(list[bytes])
+        with TemporaryDirectory() as tmp:
+            module = build(Path(tmp), source, "delegate")
+            data = codec.encode([b"", b"binary"])
+            self.assertEqual(process(module, data), data)
+            with self.assertRaises(ValueError):
+                process(module, codec.encode([b"a", b"b", b"c"]))
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY") == "1"
+                         and os.getenv("FREENET_TEST_RUST") == "1"
+                         and shutil.which("node"), "needs Zig, Rust and Node")
+    def test_guest_record(self):
+        original = rust_exchange(CODEC.encode(SAMPLE))
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copyfile(Path(__file__).with_name("serde_record.py"),
+                            root / "serde_record.py")
+            delegate = build(root, DELEGATE, "delegate")
+            contract = build(root, CONTRACT, "contract")
+
+            def update(data):
+                batch_data = batch([(None, None, data)])
+                return subprocess.check_output(
+                    ["node", "-e", CONTRACT_RUN, contract, "", "31",
+                     batch_data.hex()])
+
+            changed = process(delegate, original)
+            self.assertTrue(CODEC.decode(changed).flags[1])
+            self.assertEqual(rust_exchange(changed, changed=True), original)
+            expected = pack("<IBQ", 0, 1, len(changed)) + changed + bytes(8)
+            self.assertEqual(update(original), expected)
+            bad = original[:28] + b"\xff" + original[29:]
+            for frame in (bad, original[:-1], original + b"x"):
+                self.assertEqual(process(delegate, frame), b"rejected")
+                self.assertEqual(update(frame)[:4], pack("<I", 1))

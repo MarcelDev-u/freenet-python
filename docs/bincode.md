@@ -22,8 +22,6 @@ class Profile:
 
 
 codec = BincodeEncoder(Profile)
-value = Profile(bytes(32), 7, [1, 3], None)
-assert codec.decode(codec.encode(value)) == value
 ```
 
 With a connected client and a matching Rust contract, use
@@ -67,11 +65,53 @@ insertion order. Insert keys in Rust sort order to reproduce the exact
 bytes of a `BTreeMap`. Use hashable keys. Python collapses nested
 `Optional` annotations, so use a wrapper record for nested options.
 
+## Share a schema with a contract or delegate
+
+Save the Python example above in `profile_data.py`. Import the same
+codec on the client and in the guest. Build this delegate with
+`freenet-async build delegate.py --backend pocketpy`.
+
+```python
+from profile_data import codec
+
+
+def process(message):
+    profile = codec.decode(message)
+    profile.score += 1
+    return codec.encode(profile)
+```
+
+The compiler reads the annotations without executing the modules.
+It supplies field and variant order to the guest. Use the same
+`codec.decode(state)` and `codec.encode(value)` in contract hooks.
+For the compiled example and Rust comparison, see
+[the shared schema](../tests/serde_record.py) and
+[the guest tests](../tests/test_guest_serde.py).
+
+- Use plain `@dataclass` with positional fields and no dataclass base.
+  Declare each type before you use it. A quoted reference to the same
+  record is valid. Omit future imports. Use direct `BincodeEncoder(T)`
+  calls and write collection types in the call or field annotation.
+- Use `Enum` with one assignment per member. Define variants in the same
+  order on each side. Avoid custom constructors and enum aliases.
+- PocketPy uses signed 64-bit integers. For larger magnitudes the guest
+  decoder returns a PocketPy `long_v1.long` value to preserve the bits.
+  Re-encoding this value is lossless. The guest has different arithmetic
+  and literal limits from CPython.
+- Select PocketPy for guest codecs. Static and embedded builds do not
+  provide this interpreter. Keep individual messages small enough for
+  the node's execution and memory limits.
+
+Run the compiled comparison with Cargo, Zig and Node.js installed.
+
+```sh
+FREENET_TEST_RUST=1 FREENET_TEST_POCKETPY=1 python -m unittest tests.test_guest_serde
+```
+
 ## Limits
 
 - Use trusted schema definitions. Python evaluates annotations and runs
-  dataclass constructors. The client codec requires Python reflection.
-  It cannot run inside a PocketPy contract.
+  dataclass constructors on the desktop.
 - The defaults are `max_bytes=67108864`, `max_items=1000000` and
   `max_depth=64`. The item budget counts list elements and map entries
   across the whole value. The maximum supported depth is 128.

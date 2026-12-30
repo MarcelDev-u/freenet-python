@@ -29,8 +29,8 @@ def _requests(tree: ast.Module, package: str):
                         from exc
             names = tuple(a.name for a in node.names if a.name != "*")
             if module == "freenet" and names:
-                for name in names:
-                    yield module, (name,)
+                for child in names:
+                    yield module, (child,)
             else:
                 yield module, names
 
