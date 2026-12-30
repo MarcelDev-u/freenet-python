@@ -72,7 +72,7 @@ class GuestTests(unittest.TestCase):
 
     def test_future(self):
         with self.assertRaisesRegex(ValueError, "__future__"):
-            pocketpy._bridge("from __future__ import annotations", Path("."))
+            pocketpy._bridge("from __future__ import division", Path("."))
 
     def test_signatures(self):
         with self.assertRaisesRegex(ValueError, "arguments"):

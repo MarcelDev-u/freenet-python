@@ -20,6 +20,20 @@ Cache the Cargo dependencies first. Set FREENET_ZIG to use an existing
 Zig 0.14.1 executable. The SDK keeps the runtime under the freenet-async
 directory in the user cache.
 
+## Share modules with a desktop application
+
+Keep helper modules beside the entry file. Build that file directly
+with `--backend auto` or `--backend pocketpy`. The `init --source`
+command copies only the entry file. If you use it, copy the helpers
+into the new project.
+
+Use `from __future__ import annotations` for postponed annotations.
+Put imports for desktop type checks inside a module-level
+`if TYPE_CHECKING:` block after `from typing import TYPE_CHECKING`.
+The compiler also recognizes `import typing` and
+`if typing.TYPE_CHECKING:`. It keeps the runtime branch.
+Import actual codec schemas at runtime.
+
 ## Example
 
 Save this function in rules.py.

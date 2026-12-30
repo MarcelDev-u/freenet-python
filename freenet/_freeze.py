@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import tokenize
 
-from . import _serde_build
+from . import _hints, _serde_build
 
 
 def _requests(tree: ast.Module, package: str):
@@ -91,7 +91,7 @@ def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
             if remaining < 0 or len(found) >= 64:
                 raise ValueError(f"Dependency limit exceeded at {name}")
             with tokenize.open(path) as file:
-                source = file.read()
+                source = _hints.runtime(file.read())
             found[name] = source, bool(paths)
             package = name if paths else name.rpartition(".")[0]
             parsed = ast.parse(source, str(path))
