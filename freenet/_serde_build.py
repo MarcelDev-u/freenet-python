@@ -235,7 +235,13 @@ class _Lower(ast.NodeTransformer):
                     target, = item.targets
                     if not isinstance(target, ast.Name):
                         raise ValueError("Assign one enum member at a time")
-                    names.append(target.id)
+                    key = target.id
+                    if key.startswith("__") and key.endswith("__"):
+                        continue
+                    # PocketPy skips all names that start with an underscore.
+                    if key.startswith("_"):
+                        raise ValueError("Use public enum members in PocketPy")
+                    names.append(key)
             members = [f"{name}.{key}" for key in names]
             plan = f"('enum', [{', '.join(members)}], {names!r})"
         elif any(_name(dec) == "dataclass" for dec in node.decorator_list):

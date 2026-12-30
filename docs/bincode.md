@@ -120,7 +120,8 @@ For the compiled example and Rust comparison, see
   record is valid. You can use `from __future__ import annotations`.
   Omit other future imports. Use direct `BincodeEncoder(T)`
   calls and write collection types in the call or field annotation.
-- Use `Enum` with one assignment per member. Define variants in the same
+- Use public names for `Enum` members. Assign each member separately.
+  Define variants in the same
   order on each side. Avoid custom constructors and enum aliases.
 - PocketPy uses signed 64-bit integers. For larger magnitudes the guest
   decoder returns a PocketPy `long_v1.long` value to preserve the bits.

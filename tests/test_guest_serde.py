@@ -92,6 +92,13 @@ class GuestCodecTests(unittest.TestCase):
         self.assertEqual(codec.encode(Status.Ready), pack("<I", 1))
         self.assertIs(codec.decode(pack("<I", 0)), Status.Idle)
 
+    def test_enum_metadata(self):
+        source = ("class Status(Enum):\n    __doc__ = 'A status code.'\n"
+                  "    Ready = 1\ncodec = BincodeEncoder(Status)")
+        self.assertNotIn("Status.__doc__", _serde_build.lower(source))
+        with self.assertRaisesRegex(ValueError, "public enum"):
+            _serde_build.lower(source.replace("Ready", "_Ready"))
+
     def test_singleton_tuple(self):
         for codec in ("BincodeEncoder", "JsonEncoder"):
             for name in ("tuple", "Tuple"):
