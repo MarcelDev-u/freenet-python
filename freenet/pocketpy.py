@@ -185,7 +185,8 @@ def create(directory: str | Path, source: str, kind: str = "contract") -> Path:
     return path
 
 
-def prepare(directory: str | Path, *, root: Path | None = None):
+def prepare(directory: str | Path, *, root: Path | None = None,
+            work: Path | None = None):
     path = Path(directory)
     kinds = [k for k in _hooks.SIGNATURES if (path / f"{k}.py").is_file()]
     if len(kinds) != 1:
@@ -198,4 +199,4 @@ def prepare(directory: str | Path, *, root: Path | None = None):
     target = path / "src/lib.rs"
     if not target.is_file() or target.read_text(encoding="utf-8") != code:
         target.write_text(code, encoding="utf-8")
-    return _pocket_build.objects(path / "target/pocketpy", bridge)
+    return _pocket_build.objects(work or path / "target/pocketpy", bridge)

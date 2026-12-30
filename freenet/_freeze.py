@@ -18,7 +18,7 @@ def _requests(tree: ast.Module, package: str):
         elif isinstance(node, ast.ImportFrom):
             module = "." * node.level + (node.module or "")
             if module == "__future__":
-                continue
+                raise ValueError("PocketPy cannot import __future__")
             if node.level:
                 try:
                     module = resolve_name(module, package)

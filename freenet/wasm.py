@@ -187,9 +187,11 @@ def build(directory: str | Path, *, locked: bool = False,
     marker = path / ".freenet-backend"
     if marker.exists():
         name = marker.read_text(encoding="utf-8").strip()
-        objects = _backend(name).prepare(path)
         if name == "pocketpy":
-            return _cargo(path, options, locked, objects)
+            with TemporaryDirectory() as tmp:
+                assets = _backend(name).prepare(path, work=Path(tmp))
+                return _cargo(path, options, locked, assets)
+        _backend(name).prepare(path)
         from . import _native_hooks
 
         with _native_hooks.prepare(path) as objects:

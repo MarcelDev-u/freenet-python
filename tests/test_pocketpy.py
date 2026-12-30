@@ -64,6 +64,10 @@ class GuestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing_guest_module"):
             pocketpy._bridge("import missing_guest_module", Path("."))
 
+    def test_future(self):
+        with self.assertRaisesRegex(ValueError, "__future__"):
+            pocketpy._bridge("from __future__ import annotations", Path("."))
+
     def test_signatures(self):
         with self.assertRaisesRegex(ValueError, "arguments"):
             pocketpy.translate("def process(): pass", "delegate")
