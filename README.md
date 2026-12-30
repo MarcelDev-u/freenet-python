@@ -21,6 +21,7 @@ It also supports the native bincode 1 client protocol of freenet-stdlib
 | Compile a Python file with a dependency | `docs/imports.md` |
 | Use a browser with Pyodide | `docs/browser.md` |
 | Compose typed contracts | `docs/models.md` |
+| Compose custom contract components | `docs/components.md` |
 | Use secrets, context and child delegates | `docs/delegate-host.md` |
 | Implement one Python hook in Rust | `docs/hybrid.md` |
 | Supply dependencies or update a contract | `docs/related.md` |
