@@ -34,8 +34,20 @@ class Context:
 
     def __init__(self, record, parameters, related=None):
         self.related = {} if related is None else related
+        self.pending = {}
+        self.not_found = {}
         self.record = record
         self.parameters = parameters
+
+    def status(self, key):
+        """Check the related state before you request it."""
+        if key in self.related:
+            return "found"
+        if key in self.pending:
+            return "pending"
+        if key in self.not_found:
+            return "not_found"
+        return "not_requested"
 
 
 class Field:
@@ -71,7 +83,9 @@ class _Record:
 class Contract:
     """Compose components in field order. Keep the order across versions."""
 
-    def __init__(self, fields, parameters=None, related=None):
+    def __init__(self, fields, parameters=None, related=None,
+                 strict_related=False):
+        self.strict_related = strict_related
         if not fields:
             raise ValueError("Supply at least one field")
         self.fields = fields.copy()
@@ -95,6 +109,7 @@ class Contract:
                 for key, data in related.items():
                     _check_key(key)
                     if data is None:
+                        ctx.not_found[key] = True
                         continue
                     if not isinstance(data, bytes):
                         return False
@@ -108,6 +123,7 @@ class Contract:
                         if subscribe or key in ctx.related:
                             return False
                         missing[key] = False
+                        ctx.pending[key] = True
                 elif result is not True:
                     return False
             if missing:
@@ -116,15 +132,17 @@ class Contract:
         except ValueError:
             return False
 
-    def _changes(self, updates):
+    def _changes(self, updates, ctx):
         changes = {name: [] for name in self.fields}
         for item in updates:
             key = item.related_to
             if key is not None:
-                if key not in self.related:
+                if self.strict_related and key not in self.related:
                     raise ValueError("Unknown related contract")
-                state, delta = self.related[key]
+                state, delta = self.related.get(key, (RAW, RAW))
                 related = Change(key, item.state, item.delta, state, delta)
+                if related.has_state:
+                    ctx.related[key] = related.state
                 for name in changes:
                     changes[name].append(related)
                 continue
@@ -143,7 +161,7 @@ class Contract:
 
     def update_batch(self, state, updates, parameters=None):
         ctx = self._context(state, parameters)
-        changes = self._changes(updates)
+        changes = self._changes(updates, ctx)
         requests = {}
         result = {}
         for name, field in self.fields.items():
@@ -152,6 +170,7 @@ class Contract:
             if isinstance(value, Requirements):
                 # Core can retry the batch only once. Ask for all keys now.
                 for key, subscribe in value.requests:
+                    ctx.pending[key] = True
                     requests[key] = subscribe or requests.get(key, False)
             else:
                 result[name] = value
