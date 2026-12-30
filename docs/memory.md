@@ -84,3 +84,31 @@ For manual transfers, `buffer.peek(n)` reads without advancing the cursor.
 `buffer.write_some(data)` appends as much as fits and returns the count.
 It raises `BufferError` on nonempty input when the buffer is full.
 `buffer.write(data)` still requires room for the entire input.
+
+## Inspect contract payloads
+
+Use `freenet.contract_abi` with the contract exports. Encode the related
+map for validation and the complete update list for an update. The
+`send` function above adds the length header to each input.
+
+```python
+from freenet import contract_abi as abi
+from freenet.guest import Update
+
+related = abi.encode_related({bytes(32): None})
+updates = abi.encode_updates([Update(state=b"A"), Update(delta=b"B")])
+result = api["update_state"](store, send(b""), send(b"C"), send(updates))
+value = abi.decode_result(*memory.contract_result(result))
+```
+
+A successful validation returns a Boolean or `RequestRelated(ids)`.
+An update returns `UpdateModification(new_state, related)`. Each item in
+`related` is an ID and a Boolean subscription flag. The order and repeated
+IDs survive a round trip. A summary or delta returns bytes. Result kind
+1 carries the legacy Boolean validation result.
+
+All result kinds can return `abi.ContractError(kind, message)`. An absent
+message is distinct from an empty reason. Malformed results raise
+`ProtocolError`. Use `encode_result(kind, value)` to recreate a result
+payload and `decode_updates` or `decode_related` to inspect input payloads.
+These functions work on payloads without the four-byte streaming header.
