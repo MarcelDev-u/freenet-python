@@ -70,8 +70,9 @@ The node supplies the origin. A delegate caller replaces the web app
 origin. Do not treat an empty origin as proof of ownership. Context is
 temporary. Use secrets for persistent values.
 
-Keep secrets out of logs. Time and random data are available only in
-delegates. The SDK limits each random request to 65535 bytes.
+Keep secrets out of logs. The SDK limits each random request to 65535
+bytes. Contracts have separate [diagnostic imports](contract-host.md).
+Never use clock or random output to determine replicated state.
 
 With static or embedded, a write, clear, set or remove call with no
 assignment stops processing if it returns false. Assign the Boolean if you need to handle failure yourself.

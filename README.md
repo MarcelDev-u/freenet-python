@@ -20,7 +20,11 @@ It also supports the native bincode 1 client protocol of freenet-stdlib
 | Run a three-node test | `docs/network.md` |
 | Compile a Python file with a dependency | `docs/imports.md` |
 | Use a browser with Pyodide | `docs/browser.md` |
-| Compose typed contracts | `docs/models.md` |
+| Handle complete update batches and request dependencies | `docs/related.md` |
+| Compose typed components with separate codecs | `docs/typed.md` |
+| Inspect delegate permissions and wakeups | `docs/manifest.md` |
+| Use contract host functions | `docs/contract-host.md` |
+| Compose fixed-width contracts | `docs/models.md` |
 | Compose custom contract components | `docs/components.md` |
 | Use secrets, context and child delegates | `docs/delegate-host.md` |
 | Implement one Python hook in Rust | `docs/hybrid.md` |
@@ -29,7 +33,7 @@ It also supports the native bincode 1 client protocol of freenet-stdlib
 | Register a delegate and send a message | `docs/delegates.md` |
 | Read large states in blocks | `docs/streaming.md` |
 | Inspect a node | `docs/node.md` |
-| Send native bincode messages | `docs/native.md` |
+| Send bincode messages and read interleaved streams | `docs/native.md` |
 | Handle native node errors | `docs/errors.md` |
 | Build Python or Rust contracts and delegates | `docs/wasm.md` |
 
