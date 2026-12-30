@@ -1,15 +1,16 @@
 """Check the migration cases against Rust and a PocketPy delegate."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, make_dataclass
 import json
 import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from typing import Annotated
 import unittest
 
 from freenet import BincodeEncoder, JsonEncoder
-from freenet.serde import F64, I16, I128, Option, Some, U8
+from freenet.serde import F64, I16, I128, Option, Some, U8, Variants
 from tests.test_guest_serde import build, process
 from tests.test_serde import CRATE
 
@@ -136,6 +137,25 @@ fn main() {
 
 
 class CompatibilityTests(unittest.TestCase):
+    def test_duplicate_variant_names(self):
+        class Message:
+            pass
+
+        def added():
+            return make_dataclass("Added", [("x", U8)], bases=(Message,))
+
+        first, second = added(), added()
+        schema = Annotated[Message, Variants(first, second)]
+        for mode in ("strict", "rust"):
+            codec = JsonEncoder(schema, compatibility=mode)
+            with self.assertRaises(ValueError):
+                codec.encode(second(5))
+            with self.assertRaises(ValueError):
+                codec.decode(b'{"Added":{"x":5}}')
+            binary = BincodeEncoder(schema, compatibility=mode)
+            data = binary.encode(second(5))
+            self.assertEqual(binary.decode(data), second(5))
+
     def test_strict(self):
         for codec in BincodeEncoder, JsonEncoder:
             with self.assertRaises(ValueError):
