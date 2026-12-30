@@ -9,9 +9,10 @@ def _check(ok):
         raise ValueError("Invalid typed JSON value or limit")
 
 
-def _key_tag(schema, depth):
-    # Serde writes the inner scalar as an object key.
-    while depth > 0:
+def _key_tag(schema):
+    # Check the schema even for an empty map. Only actual keys use depth.
+    # Both codecs limit schemas to 128 levels. Stop on recursive newtypes.
+    for _ in range(128):
         plan = _json_plan(schema)
         if plan[0] in ("option", "wrapped"):
             schema = plan[1]
@@ -22,8 +23,7 @@ def _key_tag(schema, depth):
         else:
             _check(plan[0] in ("str", "char", "enum", "int", "bool"))
             return plan[0]
-        depth -= 1
-    raise ValueError("JSON key exceeds depth limit")
+    raise ValueError("Invalid or recursive JSON key schema")
 
 
 class Transfer:
@@ -130,7 +130,7 @@ class Transfer:
             return plan[3](result)
         if kind == "map":
             _check(type(value) is dict)
-            tag = _key_tag(plan[1], depth - 1)
+            tag = _key_tag(plan[1])
             self.reserve(len(value))
             result = {}
             for key, item in value.items():
