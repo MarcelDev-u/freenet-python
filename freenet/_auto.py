@@ -3,7 +3,7 @@
 import ast
 from pathlib import Path
 
-from . import _batch, _hooks, static
+from . import _batch, _hints, _hooks, static
 
 
 def translate(source: str, kind: str, path: Path) -> str | None:
@@ -16,6 +16,9 @@ def translate(source: str, kind: str, path: Path) -> str | None:
     # Parsing alone permits duplicate arguments and misplaced statements.
     # Compile for syntax checks only. Never run the user's code here.
     compile(tree, str(path), "exec", dont_inherit=True)
+    runtime = _hints.runtime(source)
+    if runtime != source:
+        tree = ast.parse(runtime, filename=str(path))
     signatures = _batch.signatures(tree, kind)
     found = set()
     for fn in tree.body:

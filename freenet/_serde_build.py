@@ -142,9 +142,9 @@ def lower(source: str, shared: bool = False) -> str:
     return ast.unparse(tree) + "\n"
 
 
-def entry(code: str, kind: str, source: str) -> str:
+def entry(code: str, kind: str, source: str, *, force=False) -> str:
     lowered = lower(source)
-    if lowered == source:
+    if not force and lowered == source:
         return code
     marks = "#"
     while '"' + marks in lowered:
