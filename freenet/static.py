@@ -138,6 +138,8 @@ class _Function:
                 self._bind(arg, arg.arg, kind, f"_a{i}")
         output = "bool" if fn.name in _hooks.PREDICATES else "bytes"
         _annotation(fn.returns, output)
+        if _hooks.rust_stub(fn):
+            return _hooks.rust_hook(fn.name)
         rust = "bool" if output == "bool" else "Vec<u8>"
         name = "process_message" if fn.name == "process" else fn.name
         lines = [f"fn {name}({', '.join(signature)}) -> Option<{rust}> {{"]
