@@ -57,12 +57,59 @@ Python search path. It reads the files again for each build. Keep the
 dependency versions fixed in your build environment. The Cargo lock
 file covers Rust dependencies only.
 
+## Use assignments and early returns
+
+Both Python compilers accept helper functions with local assignments
+and early returns. This example guards an index operation. An empty
+message returns the fallback. Other messages return one byte with a
+maximum value of nine.
+
+Save the following helpers in `rules.py`.
+
+```python
+def clamp(number, limit=9):
+    return min(number, limit)
+
+
+def first(data, fallback=b"?"):
+    size = len(data)
+    if size == 0:
+        return fallback
+    head = data[0]
+    value = clamp(head)
+    return bytes([value])
+
+
+def echo(data):
+    return b"!" + data
+```
+
+Save the delegate in the same directory as `delegate.py`.
+
+```python
+from rules import echo, first
+
+
+def process(message):
+    return echo(first(message))
+```
+
+Compile with `python -m freenet build delegate.py`. Use a second
+positional argument to change a default, for example `first(message, b"-")`.
+
 ## Check compatibility
 
-- Use direct calls such as `rules.fits(state)` or `fits(state)`.
-  Pass names or literals as positional arguments. Use a simple function
-  with one return expression. A docstring is optional. The expression
-  must fit the syntax of the selected backend.
+- Use positional arguments. Defaults must be literal bytes, Booleans or
+  integers from 0 through `2**63 - 1`. Each local assignment needs a new
+  name. Every branch must return a value. End a guard clause with a
+  return before you continue with the rest of the function.
+- The compiler inserts expressions at their points of use. It rejects
+  a substitution that can skip, repeat or reorder a computation. For
+  example, moving `head = data[0]` above the empty input check would
+  make the lookup run before the guard in Python. The compiler rejects
+  that version. Use a name or literal for an argument you use twice.
+- These rules apply to imported helpers. The entry hooks still follow
+  the syntax of the selected backend.
 - The compiler follows other simple helper calls, re-exports and local
   literal constants. It does not execute module setup code, decorators,
   dynamic imports or Python extension binaries. Use functions that

@@ -37,7 +37,9 @@ async def exercise(client, code):
 Supply Python source text to create a project with a Python entry point.
 The `static` backend translates a supported subset of Python to Rust.
 The `embedded` backend runs an expression interpreter in the WASM module.
-Both backends use Cargo. Neither provides the full Python standard library.
+The [PocketPy backend](pocketpy.md) bundles an interpreter and imports
+Python modules inside WASM. All three use Cargo. Each backend supports
+a subset of Python. The available libraries differ.
 The Python SDK can use an existing module without a Rust installation.
 
 ```python
@@ -93,9 +95,12 @@ Use `freenet` to run the node.
 | --- | --- | --- |
 | Compile typed expressions and local variables | [static](static.md) | The compiled hook code |
 | Limit expression depth and track byte allocations | [embedded](embedded.md) | A small interpreter with fixed bytecode |
-| Check [related states](related.md#write-related-hooks-in-python) | static or embedded | Contract hooks |
+| Run loops and package imports | [pocketpy](pocketpy.md) | PocketPy and bundled source |
+| Link [C or C++](native-hooks.md) | static or embedded | Native hooks compiled to WASM |
+| Check [related states](related.md#write-related-hooks-in-python) | static, embedded or pocketpy | Contract hooks |
 | Use [delegate host calls](delegate-host.md) | static or embedded | A delegate with access to the host |
 | Compose [typed records](models.md) | static or embedded | Field merge rules |
+| Compose [custom components](components.md) | pocketpy | Nested contract hooks |
 | Use [a Rust hook](hybrid.md) | static or embedded | Compiled Rust for the selected hook |
 | Use the full Rust interface | rust (default) | Your Rust implementation |
 
@@ -125,8 +130,21 @@ freenet-async init echo --kind delegate --backend embedded
 freenet-async build echo -o echo.wasm
 ```
 
-To test both Python routes, start a disposable local node. From the
+To test static and embedded builds, start a disposable local node. From the
 repository root, run `python -m tests.live_builds --port 18759`. Replace
 18759 with the WebSocket port of the node. The test publishes two
 contracts and checks updates and delegate replies. It removes the
 delegates. The contracts stay in the local data store.
+
+## Share a Cargo target directory
+
+Independent projects can use the same `CARGO_TARGET_DIR` even when
+their crates have the same name. The SDK asks Cargo for the library
+name. It compiles the final crate with `cargo rustc` and reads the
+linked module from a private temporary directory. The file keeps the
+original library name because that name can affect the module bytes.
+
+Cargo can reuse compiled dependencies. The final crate builds on each
+call. Use the bytes returned by `wasm.build` or `wasm.build_file`, or
+the file written by the CLI. A shared target directory can contain
+older modules. Keep each project's sources unchanged during a build.

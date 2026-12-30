@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 
-Backend = Literal["rust", "static", "embedded"]
+Backend = Literal["rust", "static", "embedded", "pocketpy"]
 Profile = Literal["release", "dev", "size", "speed"]
 
 
@@ -116,8 +116,8 @@ impl DelegateInterface for Echo {
 
 
 def _backend(name: str):
-    if name not in ("static", "embedded"):
-        raise ValueError("Select static or embedded for Python source")
+    if name not in ("static", "embedded", "pocketpy"):
+        raise ValueError("Select static, embedded or pocketpy")
     return import_module(f".{name}", __package__)
 
 
@@ -127,13 +127,13 @@ def create(directory: str | Path, kind: str = "contract", *,
     if kind not in ("contract", "delegate"):
         raise ValueError("Select contract or delegate")
     if backend != "rust":
-        if backend not in ("static", "embedded"):
-            raise ValueError("Select rust, static or embedded")
+        if backend not in ("static", "embedded", "pocketpy"):
+            raise ValueError("Select rust, static, embedded or pocketpy")
         if not isinstance(source, str) or not source.strip():
             raise ValueError("Supply Python source text")
         return _backend(backend).create(directory, source, kind)
     if source is not None:
-        raise ValueError("Select static or embedded for Python source")
+        raise ValueError("Select static, embedded or pocketpy")
     path = Path(directory)
     path.mkdir(parents=True)
     (path / "src").mkdir()
@@ -187,14 +187,22 @@ def build(directory: str | Path, *, locked: bool = False,
     marker = path / ".freenet-backend"
     if marker.exists():
         name = marker.read_text(encoding="utf-8").strip()
+        if name == "pocketpy":
+            with TemporaryDirectory() as tmp:
+                assets = _backend(name).prepare(path, work=Path(tmp))
+                return _cargo(path, options, locked, assets)
         _backend(name).prepare(path)
+        from . import _native_hooks
+
+        with _native_hooks.prepare(path) as objects:
+            return _cargo(path, options, locked, objects)
     return _cargo(path, options, locked)
 
 
-def build_file(source: str | Path, *, backend: Backend = "static",
+def build_file(source: str | Path, *,
+               backend: Backend | Literal["auto"] = "static",
                kind: str = "contract", profile: Profile = "release") -> bytes:
-    """Build a Python file without a persistent Cargo project."""
-    compiler = _backend(backend)
+    """Build one file. Select auto to allow the PocketPy fallback."""
     options = _profile_args(profile)
     file = Path(source).resolve()
     if file.suffix != ".py":
@@ -203,35 +211,69 @@ def build_file(source: str | Path, *, backend: Backend = "static",
     with TemporaryDirectory() as tmp:
         path = create(Path(tmp) / "project", kind)
         (path / f"{kind}.py").write_text(text, encoding="utf-8")
+        selected: str = backend
+        assets = None
         try:
-            compiler.prepare(path, root=file.parent)
+            rust = None
+            if backend == "auto":
+                from . import _auto
+
+                rust = _auto.translate(text, kind, file)
+                selected = "static" if rust is not None else "pocketpy"
+            if rust is not None:
+                (path / "src/lib.rs").write_text(rust, encoding="utf-8")
+            else:
+                assets = _backend(selected).prepare(path, root=file.parent)
         except (ValueError, SyntaxError) as exc:
-            raise ValueError(f"{file} ({backend}): {exc}") from exc
+            raise ValueError(f"{file} ({selected}): {exc}") from exc
         target = os.environ.get("CARGO_TARGET_DIR")
         if not target:
             base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
             target = str(Path(base) / "freenet-async" / "target")
         options.extend(["--target-dir", str(Path(target).resolve())])
-        return _cargo(path, options, False)
+        return _cargo(path, options, False,
+                      assets if selected == "pocketpy" else None)
 
 
-def _cargo(directory: Path, options: list[str], locked: bool) -> bytes:
-    args = ["cargo", "build", *options, "--lib", "--target",
-            "wasm32-unknown-unknown",
-            "--message-format=json-render-diagnostics"]
+def _module_name(directory: Path, locked: bool) -> str:
+    """Keep the original file name in the WebAssembly name section."""
+    args = ["cargo", "metadata", "--format-version", "1", "--no-deps"]
     if locked:
         args.append("--locked")
     result = subprocess.run(args, cwd=directory, check=True,
-                            stdout=subprocess.PIPE, text=True)
-    paths: set[Path] = set()
-    for line in result.stdout.splitlines():
-        item = json.loads(line)
-        if item.get("reason") == "compiler-artifact":
-            paths.update(Path(p) for p in item["filenames"]
-                         if p.endswith(".wasm"))
-    if len(paths) != 1:
-        raise ValueError("Expected one WASM module")
-    code = paths.pop().read_bytes()
+                            stdout=subprocess.PIPE, encoding="utf-8")
+    manifest = (directory / "Cargo.toml").resolve()
+    names = [
+        target["name"]
+        for package in json.loads(result.stdout)["packages"]
+        if Path(package["manifest_path"]).resolve() == manifest
+        for target in package["targets"]
+        if "cdylib" in target["crate_types"]
+    ]
+    if len(names) != 1:
+        raise ValueError("Expected one cdylib target in Cargo.toml")
+    return names[0] + ".wasm"
+
+
+def _cargo(directory: Path, options: list[str], locked: bool,
+           objects: list[Path] | None = None) -> bytes:
+    name = _module_name(directory, locked)
+    args = ["cargo", "rustc", *options, "--lib", "--target",
+            "wasm32-unknown-unknown"]
+    if locked:
+        args.append("--locked")
+    # Cargo can reuse another project's output for a crate of the same
+    # name. A unique link path also keeps the file private until we read it.
+    with TemporaryDirectory() as tmp:
+        output = Path(tmp).resolve() / name
+        args.extend(["--", f"--emit=link={output}"])
+        if objects:
+            args.append("-Clink-arg=--unresolved-symbols=report-all")
+            args.extend(f"-Clink-arg={obj}" for obj in objects)
+        subprocess.run(args, cwd=directory, check=True)
+        if not output.is_file():
+            raise ValueError("Expected one WASM module")
+        code = output.read_bytes()
     if not code.startswith(b"\0asm\x01\0\0\0"):
         raise ValueError("Invalid WASM header")
     return code

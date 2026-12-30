@@ -1,0 +1,82 @@
+"""Find source dependencies for the PocketPy compiler."""
+
+from __future__ import annotations
+
+import ast
+from importlib.machinery import PathFinder
+from importlib.util import resolve_name
+from pathlib import Path
+import sys
+import tokenize
+
+
+def _requests(tree: ast.Module, package: str):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for name in node.names:
+                yield name.name, ()
+        elif isinstance(node, ast.ImportFrom):
+            module = "." * node.level + (node.module or "")
+            if module == "__future__":
+                raise ValueError("PocketPy cannot import __future__")
+            if node.level:
+                try:
+                    module = resolve_name(module, package)
+                except ImportError as exc:
+                    raise ValueError(f"Invalid relative import {module}") \
+                        from exc
+            yield module, tuple(a.name for a in node.names if a.name != "*")
+
+
+def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
+    """Read each dependency once. Never run its package initializer."""
+    found: dict[str, tuple[str, bool]] = {}
+    todo = list(_requests(tree, ""))
+    remaining = 2 ** 20
+    while todo:
+        module, children = todo.pop()
+        if module == "freenet.guest" or (
+                module == "freenet" and children == ("guest",)):
+            # Exclude the desktop package initializer and its dependencies.
+            found["freenet"] = "", True
+            guest = Path(__file__).with_name("guest.py")
+            found["freenet.guest"] = guest.read_text(encoding="utf-8"), False
+            continue
+        if module.partition(".")[0] in {"random", "time", "os", "stdc", "io"}:
+            raise ValueError(f"{module} is unavailable in the guest")
+        if module in {"math", "json", "base64", "enum", "sys", "typing",
+                      "bisect",
+                      "unicodedata", "collections", "functools", "operator",
+                      "inspect", "heapq", "builtins", "cmath", "dataclasses"}:
+            continue
+        paths = [str(root), *sys.path]
+        parts = module.split(".")
+        for i in range(len(parts)):
+            name = ".".join(parts[:i + 1])
+            spec = PathFinder.find_spec(name, paths)
+            if not spec or not spec.origin:
+                raise ValueError(f"No Python source for {name}. Install it "
+                                 "or supply the module beside the entry file.")
+            paths = list(spec.submodule_search_locations or ())
+            if not paths and i + 1 < len(parts):
+                raise ValueError(f"{name} is not a package")
+            if name in found:
+                continue
+            path = Path(spec.origin)
+            if path.suffix != ".py" or not path.is_file():
+                raise ValueError(f"{name} requires Python source. "
+                                 "Native modules need a WASM build.")
+            remaining -= path.stat().st_size
+            if remaining < 0 or len(found) >= 64:
+                raise ValueError(f"Dependency limit exceeded at {name}")
+            with tokenize.open(path) as file:
+                source = file.read()
+            found[name] = source, bool(paths)
+            package = name if paths else name.rpartition(".")[0]
+            todo.extend(_requests(ast.parse(source, str(path)), package))
+        if paths:
+            for child in children:
+                key = f"{module}.{child}"
+                if key not in found and PathFinder.find_spec(key, paths):
+                    todo.append((key, ()))
+    return found
