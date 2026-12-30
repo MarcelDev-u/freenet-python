@@ -185,3 +185,22 @@ return `related.requirements()` for a one-time request.
 Each local change can read the last related state for each key in the
 batch. A related delta alone does not supply a state. Use the field
 model `Contract` when you need to process related deltas directly.
+
+## Compose a variable number of child states
+
+Use `Vector(component, initial, merge_summary, merge_delta)` as the
+component of a field. Give the field a list codec for state and the
+child codecs for summary and delta. See [the counter example](../tests/test_vector.py).
+
+Validation stops at the first rejection or dependency request. Each
+child receives the first state of each local vector update and the
+same delta. This follows the Rust vector adapter. An empty input state
+cannot supply a child state. Related changes keep their original data.
+
+The summary starts with `initial()`. Each merge function takes the
+current result and the next child value. Return the new result.
+An empty vector has no delta and raises `InvalidDelta`.
+
+Use `change.project(state_fn, delta_fn)` to extract parts of a parent
+change. The functions run only for fields that were present. This
+keeps an absent value distinct from a value that decodes to `None`.
