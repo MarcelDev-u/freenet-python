@@ -157,3 +157,24 @@ Decoders raise `ProtocolError` on malformed or trailing data. They
 reject contexts of 409600 bytes or more, inconsistent contract keys,
 duplicate related IDs and collections above one million entries.
 A valid delegate error is a return value.
+
+## Identify a delegate secret
+
+Use `SecretsId.from_key(name)` to compute the ID of a byte key.
+Use `SecretsId.from_delegate(owner)` for a delegate namespace, where
+`owner` is a `DelegateKey`. This form has an empty key and uses the
+delegate instance ID as its hash. It differs from hashing an empty key.
+
+```python
+from freenet import BincodeEncoder, SecretsId
+
+item = SecretsId.from_key(b"preferences")
+codec = BincodeEncoder(SecretsId)
+assert codec.decode(codec.encode(item)) == item
+```
+
+The `address` property encodes the hash as Base58.
+`SecretsId.from_flatbuffers(frame)` reads a standalone `common.SecretsId`
+table. Both binary forms contain the key itself. Keep them out of logs.
+The ID does not grant access to the secret. Use the byte key with
+`ctx.get_secret` inside the delegate.
