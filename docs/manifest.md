@@ -38,3 +38,15 @@ bytes change. A second manifest raises ValueError. Use raw WASM as input.
 The node still controls grants. The 4096-byte limit applies to the JSON.
 A reader maps future enum names to unknown. Keep the original payload
 when you need to preserve unknown fields.
+
+## Check manifest failures
+
+Catch `freenet.manifest.ManifestError` to distinguish `not_wasm`,
+`malformed`, `duplicate`, `too_large`, `decode` and `bad_version`.
+For `too_large`, `error.size` gives the payload size in bytes.
+Existing handlers for `ValueError` still work.
+
+Use `updated = spec.with_wakeup("refresh", 120)` to add a schedule
+without changing the original manifest. Use `spec.to_bytes(check_size=False)`
+to inspect the full serialized payload before you reduce its size.
+The default encoder, the reader and `attach` enforce the 4096-byte limit.

@@ -32,6 +32,7 @@ fn main() {
             Err(Decode(_)) => "decode",
             Err(BadVersion) => "bad_version",
             Ok(_) => "ok",
+            Err(_) => panic!("Unexpected manifest error"),
         });
     }
     let m = DelegateManifest::new(vec![], vec![]).with_wakeup("tag", 1);

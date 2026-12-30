@@ -1,7 +1,16 @@
 """Read the Freenet custom section without running the module."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
+
+
+class ManifestError(ValueError):
+    """Report a manifest failure without parsing the message."""
+
+    def __init__(self, kind: str, message: str, size: int | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.size = size
 
 
 @dataclass(frozen=True)
@@ -29,7 +38,10 @@ class DelegateManifest:
             entries.append((tag, secs))
         object.__setattr__(self, "wakeups", tuple(entries))
 
-    def to_bytes(self) -> bytes:
+    def with_wakeup(self, tag: str, every_secs: int) -> "DelegateManifest":
+        return replace(self, wakeups=self.wakeups + ((tag, every_secs),))
+
+    def to_bytes(self, *, check_size: bool = True) -> bytes:
         """Encode a compact UTF-8 manifest for the Rust SDK."""
         data: dict[str, object] = {
             "manifest_version": self.manifest_version,
@@ -40,17 +52,26 @@ class DelegateManifest:
             data["wakeups"] = [dict(tag=t, every_secs=n)
                                for t, n in self.wakeups]
         raw = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-        return _bounded(raw.encode())
+        payload = raw.encode()
+        if check_size:
+            _check_size(len(payload))
+        return payload
 
     @staticmethod
     def from_bytes(data: bytes) -> "DelegateManifest":
         """Read a manifest payload without a WASM section header."""
-        return _decode(_bounded(data))
+        _check_size(len(data))
+        try:
+            return _decode(data)
+        except ManifestError:
+            raise
+        except ValueError as error:
+            raise ManifestError("decode", str(error)) from error
 
     def attach(self, code: bytes) -> bytes:
         """Append a manifest to a raw module that does not have one."""
         if inspect_manifest(code) is not None:
-            raise ValueError("Duplicate delegate manifest")
+            raise ManifestError("duplicate", "Duplicate delegate manifest")
         section = b"\x10freenet-manifest" + self.to_bytes()
         n = len(section)
         # A manifest section fits in two unsigned LEB128 bytes.
@@ -81,10 +102,9 @@ class DelegateManifest:
         return bool(self.effective_wakeups())
 
 
-def _bounded(data: bytes) -> bytes:
-    if len(data) > 4096:
-        raise ValueError("Delegate manifest exceeds 4096 bytes")
-    return data
+def _check_size(size: int) -> None:
+    if size > 4096:
+        raise ManifestError("too_large", "Manifest exceeds 4096 bytes", size)
 
 
 class _Object(tuple):
@@ -140,6 +160,8 @@ def _decode(data: bytes) -> DelegateManifest:
     except RecursionError as exc:
         raise ValueError("Too many nested manifest fields") from exc
     version = info.get("manifest_version")
+    if type(version) is int and version == 0:
+        raise ManifestError("bad_version", "Invalid manifest version")
     if type(version) is not int or not 1 <= version <= 65535:
         raise ValueError("Invalid manifest version")
 
@@ -183,13 +205,13 @@ def _size(code: bytes, pos: int, end: int) -> tuple[int, int]:
         value |= (byte & 127) << shift
         if byte < 128 and value < 2 ** 32:
             return value, pos
-    raise ValueError("Invalid WASM section length")
+    raise ManifestError("malformed", "Invalid WASM section length")
 
 
 def inspect_manifest(code: bytes) -> DelegateManifest | None:
     """Return None if the raw WASM has no Freenet manifest."""
     if not code.startswith(b"\0asm\1\0\0\0"):
-        raise ValueError("Expected raw WASM")
+        raise ManifestError("not_wasm", "Expected raw WASM")
     found = None
     pos = 8
     while pos < len(code):
@@ -197,17 +219,20 @@ def inspect_manifest(code: bytes) -> DelegateManifest | None:
         size, start = _size(code, pos + 1, len(code))
         pos = start + size
         if pos > len(code):
-            raise ValueError("Truncated WASM section")
+            raise ManifestError("malformed", "Truncated WASM section")
         if section:
             continue
         length, start = _size(code, start, pos)
         body = start + length
         if body > pos:
-            raise ValueError("Truncated WASM section name")
+            raise ManifestError("malformed", "Truncated WASM section name")
         if length == 16 and code[start:body] == b"freenet-manifest":
             if found is not None:
-                raise ValueError("Duplicate delegate manifest")
-            if pos - body > 4096:
-                raise ValueError("Delegate manifest exceeds 4096 bytes")
-            found = code[body:pos]
-    return None if found is None else _decode(found)
+                raise ManifestError("duplicate", "Duplicate delegate manifest")
+            # Check all section headers before decoding the first payload.
+            found = (body, pos)
+    if found is None:
+        return None
+    start, end = found
+    _check_size(end - start)
+    return DelegateManifest.from_bytes(code[start:end])
