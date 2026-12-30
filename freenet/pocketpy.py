@@ -23,11 +23,13 @@ static char *load(const char *path, int *size) {
     if (size) *size = n;
     return result;
 }
+/* CONTRACT_CALLS */
 static int started;
 int fp_start(const char *code) {
     if (!started) { py_initialize(); started=1; }
     else py_resetvm();
     py_callbacks()->importfile = load;
+    /* CONTRACT_SETUP */
     return py_exec(code,"contract.py",EXEC_MODE,NULL);
 }
 void fp_bytes(int i, const unsigned char *ptr, int n) {
@@ -193,9 +195,11 @@ def prepare(directory: str | Path, *, root: Path | None = None,
         raise ValueError("Supply either contract.py or delegate.py")
     kind = kinds[0]
     source = (path / f"{kind}.py").read_text(encoding="utf-8")
-    from . import _pocket_build
+    from . import _contract_host, _pocket_build
     code = translate(source, kind)
-    bridge = _bridge(source, root or path)
+    dependencies, names = _contract_host.select(source, kind)
+    bridge = _bridge(dependencies, root or path)
+    code, bridge = _contract_host.bind(names, code, bridge)
     target = path / "src/lib.rs"
     if not target.is_file() or target.read_text(encoding="utf-8") != code:
         target.write_text(code, encoding="utf-8")
