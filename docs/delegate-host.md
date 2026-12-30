@@ -59,11 +59,11 @@ Use positional arguments. Supply bytes unless the table specifies a number.
 | `ctx.len()`, `ctx.is_empty()` | Byte count or Boolean |
 | `ctx.write(data)`, `ctx.clear()` | True if the host replaced or cleared the context |
 | `ctx.has_secret(key)` | True if the secret exists |
-| `ctx.get_secret(key)`, `ctx.get_secret_len(key)` | Secret bytes or byte count |
+| `ctx.get_secret(key)`, `ctx.get_secret_len(key)` | Secret bytes, byte count or `None` |
 | `ctx.set_secret(key, data)` | True if the host stored the value |
 | `ctx.remove_secret(key)` | True if the host removed the value |
 | `ctx.list_secrets(prefix)` | Encoded keys with the specified prefix |
-| `ctx.get_contract_state(id)` | Local state for a raw 32-byte contract ID |
+| `ctx.get_contract_state(id)` | Local state for a raw 32-byte contract ID or `None` |
 | `ctx.create_delegate(code, params, cipher, nonce)` | Child instance ID followed by its code hash, 32 bytes each |
 
 The node supplies the origin. A delegate caller replaces the web app
@@ -75,10 +75,34 @@ bytes. Contracts have separate [diagnostic imports](contract-host.md).
 Never use clock or random output to determine replicated state.
 
 With static or embedded, a write, clear, set or remove call with no
-assignment stops processing if it returns false. Assign the Boolean if you need to handle failure yourself.
-Missing secret and contract reads, invalid ID lengths and failed child
-creation stop processing with a delegate error. The synchronous
-`get_contract_state` method reads only the local store.
+assignment stops processing if it returns false. Assign the Boolean to
+handle failure yourself. Invalid ID lengths and failed child creation
+still cause a delegate error.
+
+Check `get_contract_state`, `get_secret` and `get_secret_len` with
+`is None` or `is not None`. An empty value is `b""` with length zero.
+The node can also return `None` for a failed read. The synchronous
+`get_contract_state` method reads only the local store. To request a
+state from the network on a miss, use the four-argument hook.
+
+```python
+def process(data, key, ctx, event):
+    if event == b"get":
+        if ctx.succeeded():
+            return data
+        return b"missing"
+    if event != b"application":
+        return None
+    state = ctx.get_contract_state(key)
+    if state is None:
+        ctx.get_contract(key)
+        return None
+    return state
+```
+
+With static or embedded, use the check in an early return. A missing
+value used as bytes or an integer still stops processing. With PocketPy,
+returning `None` from a four-argument hook sends no extra reply.
 
 The key list uses a four-byte unsigned little-endian length before each
 raw key. The host can limit the results. Use a narrower prefix for large

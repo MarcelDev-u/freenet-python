@@ -178,8 +178,12 @@ def _methods(callbacks: bool) -> tuple[str, str]:
                       f"        return self.call(0, b'{name}', *args)\n")
             expr = template.format(*("abcd"[:count]))
         args = "".join(f", {c}" for c in "abcd"[:count])
-        arms.append(f'[b"{name}"{args}] => {{ let value = {expr}; '
-                    f'{results[kind]}; }}')
+        if name in _delegate_host._OPTIONAL:
+            # The bridge sets the result to None before each call.
+            body = f"if let Some(value) = {expr} {{ {results[kind]}; }}"
+        else:
+            body = f"let value = {expr}; {results[kind]};"
+        arms.append(f'[b"{name}"{args}] => {{ {body} }}')
     if callbacks:
         guest += _ACTIONS
         arms.append(_SPECIAL)

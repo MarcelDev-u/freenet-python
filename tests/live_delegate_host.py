@@ -55,6 +55,12 @@ async def check(url):
                     assert len(result[0].payload) == 16
                     print(backend, "utilities passed")
                     await expect(b"caller", b"")
+                    await expect(os.urandom(32), b"missing")
+                    await expect(ref.key, b"present")
+                    await expect(b"read", b"missing")
+                    await expect(b"", b"ok")
+                    await expect(b"read", b"")
+                    await expect(b"size", b"\x00")
                     await expect(b"A", b"ok")
                     await expect(b"read", b"A")
                     await expect(b"BC", b"ok")
