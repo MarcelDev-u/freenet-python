@@ -40,6 +40,10 @@ def _create(args: argparse.Namespace) -> None:
         source = args.source.read_text(encoding="utf-8")
     elif args.backend != "rust":
         source = _MAXIMUM if args.kind == "contract" else _ECHO
+        if args.backend == "pocketpy" and args.kind == "contract":
+            source = source.replace(
+                "max(state, data)",
+                "data if len(data) == 1 and data[0] > state[0] else state")
     print(wasm.create(args.directory, args.kind, backend=args.backend,
                       source=source))
 
@@ -150,7 +154,8 @@ def main() -> None:
                        help="Python file or project folder")
     build.add_argument("-o", "--output", type=Path,
                        help="Write a .wasm file next to the source by default")
-    build.add_argument("--backend", choices=("static", "embedded"),
+    build.add_argument("--backend",
+                       choices=("static", "embedded", "pocketpy"),
                        help="Select a Python backend (default: static)")
     build.add_argument("--kind", choices=("contract", "delegate"),
                        help="Treat delegate.py as a delegate by default")
