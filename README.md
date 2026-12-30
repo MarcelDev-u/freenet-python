@@ -23,8 +23,8 @@ It also supports the native query and stream formats of freenet-stdlib
 | Handle native node errors | `docs/errors.md` |
 | Build Python or Rust contracts and delegates | `docs/wasm.md` |
 
-Use `freenet init maximum --backend static` to create a Python contract.
-Run `freenet build maximum --profile size -o maximum.wasm` to compile it.
+Use `freenet-async init maximum --backend static` to create a Python contract.
+Run `freenet-async build maximum --profile size -o maximum.wasm` to compile it.
 Both Python backends support a subset of Python and need Rust to build.
 Rust is optional if you already have compiled modules.
 
@@ -41,28 +41,49 @@ Use a virtual environment. Select **one** installation method.
   `python -m pip install ./freenet_async-*.whl` in a POSIX shell.
 - After publication on PyPI, run `python -m pip install freenet-async`.
 
-The distribution name is `freenet-async`. The Python import and the
-command are both `freenet`. Check the installation without a node.
+The distribution name is `freenet-async`. Import `freenet` in Python.
+Run `freenet-async` or `python -m freenet` for the SDK commands.
+The `freenet` command starts the node. Check the SDK without a node.
 
 ```sh
 python -c "from freenet import Client"
-freenet --help
+freenet-async --help
 ```
+
+## Try a contract on a local node
+
+Install Freenet Core, Cargo and the `wasm32-unknown-unknown` Rust target.
+Start a disposable test node with `freenet local` in a separate terminal.
+The following example stores one byte. It keeps the larger value on update.
+
+```sh
+freenet-async init maximum --backend static
+freenet-async build maximum -o maximum.wasm
+printf 'A' > initial.bin
+printf 'B' > next.bin
+key=$(freenet-async put maximum.wasm initial.bin)
+freenet-async update "$key" next.bin
+freenet-async get "$key"
+```
+
+The last command prints `B`. Use `--parameters FILE` with `put` for a
+contract that needs parameters. Use `update --delta` only if the input
+file contains a delta in the format that the contract accepts.
 
 ## Read a contract
 
 Start a Freenet node. The default endpoint is
-`ws://127.0.0.1:50509/v1/contract/command?encodingProtocol=flatbuffers`.
+`ws://127.0.0.1:7509/v1/contract/command?encodingProtocol=flatbuffers`.
 Set `CONTRACT_KEY` to the Base58 key of an existing contract. If the
 node requires a bearer token, set `FREENET_TOKEN`. The CLI reads this
 variable automatically. In Python, pass the token to `Client`.
 
 ```sh
-freenet get "$CONTRACT_KEY" > state.bin
+freenet-async get "$CONTRACT_KEY" > state.bin
 ```
 
 The CLI writes raw bytes to standard output. To use a different node,
-supply `--url` to `freenet get` or pass the URL to `Client(url, token=...)`.
+supply `--url` to `freenet-async get` or pass the URL to `Client(url, token=...)`.
 Use a trusted endpoint. Use `wss://` for remote connections.
 
 This program reads a contract that stores JSON. In Python, a key can be
@@ -129,7 +150,7 @@ To calculate the key offline, run the command below. Omit `--parameters`
 if the contract has no parameters.
 
 ```sh
-freenet id contract.wasm --parameters parameters.bin
+freenet-async id contract.wasm --parameters parameters.bin
 ```
 
 The example assumes that the contract accepts JSON and permits the write.

@@ -2,6 +2,7 @@
 
 import argparse
 from importlib.metadata import distributions
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -74,8 +75,12 @@ def main():
         if description.strip() != expected.strip() or not render(description):
             raise SystemExit("Incorrect or empty package description")
         scripts = dist.entry_points.select(group="console_scripts")
-        if scripts["freenet"].value != "freenet.__main__:main":
+        if scripts["freenet-async"].value != "freenet.__main__:main":
             raise SystemExit("Incorrect command entry point")
+        script = ("Scripts/freenet-async.exe" if sys.platform == "win32"
+                  else "bin/freenet-async")
+        subprocess.run([Path(tmp) / script, "--help"], cwd=tmp, check=True,
+                       env={**os.environ, "PYTHONPATH": tmp})
         shutil.copytree(ROOT / "tests", Path(tmp) / "tests")
         run("freenet", "--help", cwd=tmp)
         run("unittest", "discover", cwd=tmp)
