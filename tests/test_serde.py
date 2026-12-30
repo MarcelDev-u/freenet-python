@@ -15,7 +15,8 @@ from tests.serde_record import Tree
 
 SAMPLE = Record(2**128 - 1, Status.READY, "Żółć", "🛰", (0.25, -5.75),
                 [True, False, False], b"rust", {"a": None, "b": -9},
-                [Reset(), Changed(-(2**127), bytes([0, 255]))])
+                [Reset(), Changed(-(2**127), bytes([0, 255]))],
+                [None, s.Some(None), s.Some(s.Some(7))])
 CRATE = """
 [package]
 name = "sdk-schema"
@@ -58,7 +59,8 @@ class SchemaTests(unittest.TestCase):
             "c5bbc3b3c582c487f09f9bb00000803e00000000000017c001000072"
             "75737402000000000000000100000000000000610001000000000000"
             "006201f7ffffff020000000000000000000000010000000000000000"
-            "0000000000000000000080020000000000000000ff")
+            "0000000000000000000080020000000000000000ff"
+            "0300000000000000000100010107")
         self.assertEqual(data, expected)
         self.assertEqual(CODEC.decode(data), SAMPLE)
         for i in range(len(data)):
@@ -66,6 +68,24 @@ class SchemaTests(unittest.TestCase):
                 CODEC.decode(data[:i])
         with self.assertRaises(ValueError):
             CODEC.decode(data + b"x")
+
+    def test_explicit_option(self):
+        codec = s.BincodeEncoder(s.Option[s.Option[s.U8]])
+        for obj, data in [(None, [0]), (s.Some(None), [1, 0]),
+                          (s.Some(s.Some(7)), [1, 1, 7])]:
+            self.assertEqual(codec.encode(obj), bytes(data))
+            self.assertEqual(codec.decode(bytes(data)), obj)
+        for obj in [7, s.Some(7), s.Some(s.Some(None))]:
+            with self.assertRaises(TypeError):
+                codec.encode(obj)
+        for data in [[], [2], [1], [1, 2], [1, 1], [0, 0]]:
+            with self.assertRaises(ValueError):
+                codec.decode(bytes(data))
+        unit = s.BincodeEncoder(s.Option[type(None)])
+        self.assertEqual(unit.decode(unit.encode(s.Some(None))), s.Some(None))
+        limited = s.BincodeEncoder(s.Option[s.Option[s.U8]], max_depth=2)
+        with self.assertRaises(ValueError):
+            limited.decode(bytes([1, 1, 7]))
 
     def test_numbers(self):
         for width in (8, 16, 32, 64, 128):

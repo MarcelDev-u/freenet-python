@@ -47,6 +47,19 @@ The low-level `wire.update` function now requires `code_hash`. Use
 `wire.code_hash(code)` with the raw WASM bytes. The high-level client
 can fetch the code and cache the verified hash automatically.
 
+## Upgrade from 0.2.0.dev5
+
+- Typed updates now pass unknown related IDs to components as raw
+  bytes. Set `strict_related=True` on `freenet.typed.Contract` to keep
+  rejecting updates for unregistered IDs. Check each ID before use.
+- The SDK calls a three-argument validator only during state validation.
+  Check the inputs that your update, summary and delta hooks require.
+- Simple PocketPy delegates now preserve the incoming application
+  context in a byte reply. Use the four-argument event interface to
+  set an explicit context on each reply.
+- The desktop JSON decoder rejects nonfinite numbers and unpaired
+  surrogate escapes.
+
 ## Install
 
 Use a virtual environment. Select **one** installation method.

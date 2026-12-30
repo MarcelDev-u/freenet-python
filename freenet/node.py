@@ -1,7 +1,7 @@
 """Read node reports with the native protocol of freenet-stdlib 0.12.4."""
 
 from collections.abc import AsyncGenerator
-from contextlib import aclosing
+from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 from ipaddress import ip_address
 from struct import pack, unpack
@@ -202,8 +202,9 @@ class Node(Transport):
     ) -> AsyncGenerator[bytes, None]:
         """Read a state in order. Discard partial output on any error."""
         key = decode_key(key)
-        async with self._slots:
+        async with AsyncExitStack() as stack:
             async with deadline(self._timeout):
+                await stack.enter_async_context(self._slots)
                 ws = await self._open()
             try:
                 async with deadline(self._timeout):

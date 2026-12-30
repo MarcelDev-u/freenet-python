@@ -92,7 +92,8 @@ class TypedTests(unittest.TestCase):
         text = Codec(str.encode, bytes.decode)
         part = Field(Part(), text)
         fields = {"name": part, "peer": part}
-        app = Contract(fields, related={key: (text, text)})
+        app = Contract(fields, related={key: (text, text)},
+                       strict_related=True)
         state = pack(b"a", b"b")
         self.assertEqual(app.update_batch(state, []).requests, ((key, False),))
         change = Update(key, state=b"alice")

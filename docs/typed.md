@@ -60,12 +60,17 @@ Send a delta with `await item.delta(model.delta.encode({"a": 4, "b": 7}))`.
 - Local changes contain the component's decoded state and delta. The flags
   distinguish absent fields from a value that decodes to None. For an
   empty delta the SDK gives each delta decoder empty bytes.
-- Use `related={key: (state_codec, delta_codec)}` on Contract to accept
+- Use `related={key: (state_codec, delta_codec)}` on Contract to decode
   related updates. All components receive these in batch order. Check
-  `change.related_to` before using the data. Unknown keys fail the update.
+  `change.related_to` before using the data. Other IDs keep their raw
+  bytes. This lets a component request a new ID at run time.
 - A component can return `freenet.guest.requires(key)` from merge. The
   adapter combines all requests for one retry. If any component requests
   a subscription for a key, the combined request keeps that subscription.
+
+**Migration**. If your contract relied on the previous rejection of
+unknown update IDs, set `strict_related=True` on Contract. Register every
+ID the update hook can request. The flag applies only to updates.
 
 ## Validate with related states
 
@@ -94,14 +99,32 @@ decodes each supplied state once. Other IDs keep their raw bytes. A
 missing state has no entry in `ctx.related`. An empty state still goes
 through the decoder. Raise ValueError to reject malformed data.
 
+Use `ctx.status(key)` in a field validator or merge method.
+
+- `"found"` means that `ctx.related[key]` contains a decoded state.
+  In a batch, the last state for the key wins. A delta alone supplies
+  no state.
+- `"pending"` means an earlier field requested the key in this call.
+  A subscription request takes precedence over a single read.
+- `"not_found"` means validation received an explicit `None` for the ID.
+- `"not_requested"` means none of these conditions apply.
+
+The first applicable status wins. A new call starts with no pending
+requests. Check IDs before you trust state from a related contract.
+
 A failure in any field rejects the state. Otherwise the adapter combines
 the missing IDs from all fields. Core can retry validation with the
 requested states. Validation cannot start subscriptions. Request only
 IDs that are missing. Use the three-argument hook without `related_keys`
 or `validate_related`.
 
-Only the Rust validation entry point receives this map. Other entry
-points check local rules with an empty map. Use `requires` in `merge`
+Only the Rust validation entry point receives this map. With a
+three-argument validator, the SDK calls it only from this entry point.
+Check the input and result of your update hook. Check state in the
+summary and delta hooks if they require local checks. The SDK still
+calls one- and two-argument validators for these local checks.
+
+Use `requires` in `merge`
 if the update itself needs related data. See the [complete
 example](../tests/test_validation.py) and [node
 test](../tests/live_validation.py).

@@ -46,6 +46,8 @@ class _Reply:
     stream_id: int | None
     header: StreamHeader | None = None
     parts: deque[bytes] = field(default_factory=deque)
+    pending: dict[int, bytes] = field(default_factory=dict)
+    prefix: int = 0
     index: int = 0
     count: int | None = None
     received: int = 0
@@ -57,7 +59,8 @@ class _Reply:
 
     def append(self, index: int, total: int, data: bytes, limit: int,
                available: int) -> None:
-        if (index != self.index or not index < total <= MAX_CHUNKS
+        if (index < self.index or index in self.pending
+                or not index < total <= MAX_CHUNKS
                 or self.count not in (None, total)
                 or not 0 < len(data) <= CHUNK_SIZE):
             raise ProtocolError("Invalid native chunk")
@@ -66,22 +69,33 @@ class _Reply:
             raise ProtocolError("Native response exceeds the limit")
         if self.header:
             size = self.header.total_bytes
-            if end > size or (index + 1 == total) != (end == size):
+            remaining = total - self.index - len(self.pending) - 1
+            if not remaining <= size - end <= remaining * CHUNK_SIZE:
                 raise ProtocolError("Incorrect stream length")
-            if self.header.content == "get" and self.received < 77:
-                # The GET result starts with three zero tags and a key.
-                expected = (bytes(12) + (self.header.key or b"")
-                            + (self.header.code_hash or b"")
-                            + bytes([bool(self.header.includes_contract)]))
-                if not data.startswith(expected[self.received:end]):
-                    raise ProtocolError("GET metadata differs from response")
         if not self.cancelled and len(data) > available:
             raise _Full("Native receive buffer is full")
         self.count = total
-        self.index += 1
         self.received = end
-        if not self.cancelled:
-            self.parts.append(data)
+        self.pending[index] = data if not self.cancelled else data[:77]
+        while self.index in self.pending:
+            part = self.pending.pop(self.index)
+            self._check_prefix(part)
+            self.index += 1
+            if not self.cancelled:
+                self.parts.append(part)
+
+    def _check_prefix(self, data: bytes) -> None:
+        if not self.header or self.header.content != "get":
+            return
+        if self.prefix < 77:
+            # Compare the tags and key in payload order.
+            expected = (bytes(12) + (self.header.key or b"")
+                        + (self.header.code_hash or b"")
+                        + bytes([bool(self.header.includes_contract)]))
+            end = self.prefix + len(data)
+            if not data.startswith(expected[self.prefix:end]):
+                raise ProtocolError("GET metadata differs from response")
+            self.prefix = end
 
 
 class _Inbox:
@@ -98,19 +112,23 @@ class _Inbox:
     def clear(self) -> None:
         for reply in self.active:
             reply.parts.clear()
+            reply.pending.clear()
         self.space.set()
         self.active.clear()
         self.waiting.clear()
         self.buffered = 0
 
     def cancel(self, reply: _Reply) -> None:
-        if reply not in self.active:
+        if reply not in self.active or reply.cancelled:
             return
         reply.cancelled = True
         self.space.set()
         while reply.parts:
             self.pop(reply)
-        # Keep the ID until we validate the final chunk.
+        # Only a GET prefix can affect metadata after cancellation.
+        for index, data in reply.pending.items():
+            self.buffered -= len(data)
+            reply.pending[index] = data[:77]
         if reply.complete:
             self.release(reply)
 

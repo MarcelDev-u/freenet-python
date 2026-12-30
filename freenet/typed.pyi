@@ -31,6 +31,9 @@ class Context(Generic[_P]):
     record: _Record
     parameters: _P
     related: dict[bytes, Any]
+    pending: dict[bytes, bool]
+    not_found: dict[bytes, bool]
+    def status(self, key: bytes) -> str: ...
     def __init__(self, record: _Record, parameters: _P,
                  related: dict[bytes, Any] | None = ...) -> None: ...
 
@@ -115,18 +118,21 @@ class Contract(Generic[_P]):
     fields: dict[str, Field[Any, Any, Any, _P]]
     parameters: StateCodec[_P]
     related: _Related
+    strict_related: bool
     state: StateCodec[_Record]
     summary: StateCodec[_Record]
     delta: StateCodec[_Record]
     @overload
     def __init__(self, fields: dict[str, Field[Any, Any, Any, _P]],
                  parameters: StateCodec[_P],
-                 related: _Related | None = ...) -> None: ...
+                 related: _Related | None = ...,
+                 strict_related: bool = ...) -> None: ...
     @overload
     def __init__(self: Contract[bytes],
                  fields: dict[str, Field[Any, Any, Any, bytes]],
                  parameters: None = ...,
-                 related: _Related | None = ...) -> None: ...
+                 related: _Related | None = ...,
+                 strict_related: bool = ...) -> None: ...
     def validate(self, state: bytes, parameters: bytes | None = ...,
                  related: dict[bytes, bytes | None] | None = ...
                  ) -> bool | Requirements: ...

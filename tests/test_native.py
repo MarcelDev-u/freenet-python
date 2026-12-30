@@ -127,6 +127,29 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             results = await asyncio.gather(a.assemble(), b.assemble())
             self.assertEqual(results, [PEERS, FRAMES["fetched"]])
 
+    async def test_reverse_interleaved(self):
+        first, last = chunks(PEERS)
+        self.events = [last, block(2, OK), first]
+        async with self.session as session:
+            await session.send(QUERY)
+            a = await session.next_stream()
+            b = await session.next_stream()
+            self.assertEqual(await b.assemble(), OK)
+            self.assertEqual(await a.assemble(), PEERS)
+            self.assertEqual(session._inbox.buffered, 0)
+
+    async def test_cancel_before_first_chunk(self):
+        first, last = chunks(PEERS)
+        self.events = [last, first, OK]
+        async with self.session as session:
+            await session.send(QUERY)
+            stream = await session.next_stream()
+            self.assertEqual(session._inbox.buffered, len(PEERS) - 3)
+            await stream.aclose()
+            self.assertEqual(session._inbox.buffered, 0)
+            self.assertEqual(await session.recv(), OK)
+            self.assertFalse(session._inbox.active)
+
     async def test_interleaving_in_order(self):
         first, last = chunks(PEERS)
         self.events = [first, block(2, OK), pack("<II", 1, 4), OK, last]

@@ -13,9 +13,18 @@ def _name(node: ast.expr) -> str:
     return ""
 
 
-def _schema(node: ast.expr) -> str:
+def _schema(node: ast.expr, units: set[str]) -> str:
+    def child(item: ast.expr) -> str:
+        return _schema(item, units)
+
+    def optional(item: ast.expr) -> str:
+        inner = child(item)
+        if inner in units or inner.startswith(("('option',", "('wrapped',")):
+            raise ValueError("Use Option for each nested bincode option")
+        return f"('option', {inner})"
+
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return _schema(ast.parse(node.value, mode="eval").body)
+        return child(ast.parse(node.value, mode="eval").body)
     if isinstance(node, (ast.Name, ast.Attribute)):
         if _name(node) in ("int", "float"):
             raise ValueError("Specify a bincode numeric width")
@@ -27,22 +36,24 @@ def _schema(node: ast.expr) -> str:
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
         for first, last in ((node.left, node.right), (node.right, node.left)):
             if isinstance(last, ast.Constant) and last.value is None:
-                return f"('option', {_schema(first)})"
+                return optional(first)
     if isinstance(node, ast.Subscript):
         name = _name(node.value)
         arg = node.slice
         if name == "Optional":
-            return f"('option', {_schema(arg)})"
+            return optional(arg)
+        if name == "Option":
+            return f"('wrapped', {child(arg)})"
         if name in ("list", "List"):
-            return f"('list', {_schema(arg)}, None)"
+            return f"('list', {child(arg)}, None)"
         if isinstance(arg, ast.Tuple):
             if name in ("tuple", "Tuple"):
-                items = ", ".join(map(_schema, arg.elts))
+                items = ", ".join(map(child, arg.elts))
                 return f"('tuple', [{items}])"
             if len(arg.elts) == 2:
                 left, right = arg.elts
                 if name in ("dict", "Dict"):
-                    return f"('map', {_schema(left)}, {_schema(right)})"
+                    return f"('map', {child(left)}, {child(right)})"
                 if name == "Annotated" and isinstance(right, ast.Call):
                     tag = _name(right.func)
                     if tag == "Fixed" and len(right.args) == 1:
@@ -52,24 +63,43 @@ def _schema(node: ast.expr) -> str:
                                 return f"('bytes', {n})"
                             if (isinstance(left, ast.Subscript)
                                     and _name(left.value) in ("list", "List")):
-                                return f"('list', {_schema(left.slice)}, {n})"
+                                return f"('list', {child(left.slice)}, {n})"
                     if tag == "Variants" and right.args:
-                        types = ", ".join(map(_schema, right.args))
+                        types = ", ".join(map(child, right.args))
                         return f"('variants', [{types}])"
     raise ValueError(f"Unsupported bincode schema: {ast.unparse(node)}")
 
 
 class _Lower(ast.NodeTransformer):
+    def visit_Module(self, node):
+        self.units = {"type(None)"}
+        for item in node.body:
+            if (isinstance(item, (ast.Assign, ast.AnnAssign))
+                    and item.value and ast.unparse(item.value) in self.units):
+                targets = (item.targets if isinstance(item, ast.Assign)
+                           else [item.target])
+                self.units.update(_name(t) for t in targets)
+        return self.generic_visit(node)
+
     def visit_ImportFrom(self, node):
+        for name in node.names:
+            if name.asname and name.asname != name.name and (
+                    {name.name, name.asname} & {"Option", "Optional"}):
+                raise ValueError("Use Option and Optional without aliases")
         if node.module == "typing":
             node.names = [n for n in node.names if n.name != "Annotated"]
             return node if node.names else None
         return node
 
     def visit_Call(self, node):
-        if _name(node.func) == "BincodeEncoder" and node.args:
-            plan = _schema(node.args[0])
-            node.args[0] = ast.parse(plan, mode="eval").body
+        if _name(node.func) == "BincodeEncoder":
+            if node.args:
+                plan = _schema(node.args[0], self.units)
+                node.args[0] = ast.parse(plan, mode="eval").body
+            for kw in node.keywords:
+                if kw.arg == "schema":
+                    plan = _schema(kw.value, self.units)
+                    kw.value = ast.parse(plan, mode="eval").body
             return node
         return self.generic_visit(node)
 
@@ -88,7 +118,7 @@ class _Lower(ast.NodeTransformer):
             fields = []
             for item in node.body:
                 if isinstance(item, ast.AnnAssign):
-                    schema = _schema(item.annotation)
+                    schema = _schema(item.annotation, self.units)
                     fields.append(f"({_name(item.target)!r}, {schema})")
                     item.annotation = ast.Name(id="object", ctx=ast.Load())
             plan = f"('record', [{', '.join(fields)}])"

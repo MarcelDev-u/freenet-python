@@ -73,7 +73,8 @@ asyncio.run(main())
 The session accepts `url`, `token`, `timeout`, and `max_size`. The timeout
 applies to each receive operation and to the transmission of one request.
 The session accepts chunks from several replies on one socket. The
-chunks for each stream ID must arrive in order. The SDK delivers
+SDK holds chunks that arrive early until it can yield them in index
+order. Duplicate indices cause a protocol error. The SDK delivers
 replies in the order of their first frame.
 
 ## Read independent replies
@@ -119,10 +120,12 @@ their framing and discards the data on subsequent reads. Discard any
 partial result.
 
 The queue holds up to eight replies. A cancelled stream uses a slot
-until its final chunk arrives. Each stream has at most 256 chunks of
+until all its chunks arrive. Each stream has at most 256 chunks of
 up to 256 KiB. The `max_size` limit applies both to each reply and to
 the sum of queued payload bytes. Allow additional memory for one
 incoming frame, the WebSocket buffers, errors and assembled results.
+After cancellation, the SDK can retain up to 77 bytes per pending
+chunk to check the GET header.
 
 Read independent handles concurrently. When a frame cannot fit, the
 session keeps that frame and pauses socket reads until another handle

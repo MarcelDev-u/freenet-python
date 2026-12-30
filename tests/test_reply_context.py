@@ -44,18 +44,30 @@ class ReplyContextTests(unittest.TestCase):
             ApplicationMessage(bytes(409599)),
             ApplicationMessage(bytes(409600)),
         ]
+        self.compare(SOURCE, messages)
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY") == "1"
+                         and shutil.which("node"), "needs Zig and Node.js")
+    def test_simple_reply(self):
+        self.compare("def process(data, params, ctx): return data", [
+            ApplicationMessage(b"echo"),
+            ApplicationMessage(b"echo", b"\x00\xff", True),
+        ], "echo")
+
+    def compare(self, program, messages, *args):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "Cargo.toml").write_text(CRATE)
+            (root / "Cargo.toml").write_text(CRATE.replace(
+                "sdk-compat", "sdk-reply-context"))
             (root / "src").mkdir()
             shutil.copyfile(Path(__file__).with_name("reply_context.rs"),
                             root / "src/main.rs")
             inputs = [bincode._inbound(m) for m in messages]
             expected = [subprocess.check_output(
-                ["cargo", "run", "--quiet"], input=data, cwd=root)
+                ["cargo", "run", "--quiet", *args], input=data, cwd=root)
                 for data in inputs]
             source = root / "delegate.py"
-            source.write_text(SOURCE)
+            source.write_text(program)
             for backend in ("static", "embedded", "pocketpy"):
                 module = root / "guest.wasm"
                 module.write_bytes(wasm.build_file(source, backend=backend,

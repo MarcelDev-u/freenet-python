@@ -37,7 +37,8 @@ class PromptTests(unittest.TestCase):
     def test_wasm(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "Cargo.toml").write_text(CRATE)
+            (root / "Cargo.toml").write_text(CRATE.replace(
+                "sdk-compat", "sdk-prompt"))
             (root / "src").mkdir()
             shutil.copyfile(Path(__file__).with_name("prompt.rs"),
                             root / "src/main.rs")
