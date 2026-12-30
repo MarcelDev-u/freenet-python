@@ -34,6 +34,15 @@ RUST = """pub(super) fn update(
 
 
 class HybridTests(unittest.TestCase):
+    def test_rust_delegate_needs_no_interpreter(self):
+        with TemporaryDirectory() as tmp:
+            path = wasm.create(Path(tmp) / "rust", kind="delegate",
+                               backend="embedded",
+                               source="def process(message): ...")
+            lib = (path / "src/lib.rs").read_text()
+            self.assertIn("native_process", lib)
+            self.assertNotIn("enum Value", lib)
+
     def test_select_one_hook(self):
         for backend in ("static", "embedded"):
             with self.subTest(backend=backend), TemporaryDirectory() as tmp:

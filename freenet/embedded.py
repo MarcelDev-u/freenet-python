@@ -198,7 +198,8 @@ def _write(path: Path, kind: str, programs: dict[str, bytes]) -> None:
         for k, v in _HOOKS[kind].items() if k in programs
     )
     files = {f"{k}.bin": code for k, code in programs.items() if code}
-    files["lib.rs"] = (wrapper + _VM + glue).encode()
+    runtime = _VM if files else ""
+    files["lib.rs"] = (wrapper + runtime + glue).encode()
     for name, data in files.items():
         dest = path / "src" / name
         if not dest.exists() or dest.read_bytes() != data:
