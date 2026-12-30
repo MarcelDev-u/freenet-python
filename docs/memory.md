@@ -48,6 +48,12 @@ read-only properties check the current layout on every access. They give
 byte offsets within guest memory. Use `buffer.info.consumed` and
 `buffer.info.written` for the cursor values.
 
+If a complete write cannot fit, `buffer.write(data)` raises
+`freenet.memory.InsufficientMemory`, a subclass of `ValueError`. The
+buffer stays unchanged. Check `error.req` for the number of bytes
+requested. Like Rust, `error.free` reports the full capacity when the
+request exceeds it. Otherwise it reports the space after the write cursor.
+
 ## Stream a contract input
 
 Use `ContractInput` to send a known number of bytes from a binary file
