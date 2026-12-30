@@ -26,6 +26,10 @@ def _key_tag(schema):
     raise ValueError("Invalid or recursive JSON key schema")
 
 
+class NegativeZero:
+    """Keep the integer token -0 distinct from -0.0 until the type is known."""
+
+
 class _RepeatedKeys:
     def __init__(self, pairs):
         self.pairs = pairs
@@ -75,6 +79,11 @@ class Transfer:
         if kind == "bool":
             _check(type(value) is bool)
             return value
+        if not write and value is NegativeZero:
+            if kind == "int" and self.rust and plan[1] == 16 and plan[2]:
+                return 0
+            if kind == "float":
+                value = -0.0
         if kind == "int":
             return _json_int(value, plan[1], plan[2])
         if kind == "float":
@@ -127,6 +136,14 @@ class Transfer:
                     mapped = {}
                     for i, entry in enumerate(fields):
                         mapped[entry[0]] = value[i]
+                    value = mapped
+                if self.rust and type(value) is _RepeatedKeys:
+                    known = dict(fields)
+                    mapped = {}
+                    for name, item in value.pairs:
+                        if name in known:
+                            _check(name not in mapped)
+                            mapped[name] = item
                     value = mapped
                 _check(type(value) is dict)
             result = {}

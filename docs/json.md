@@ -184,7 +184,7 @@ A rounded value alone cannot show how you got it.
 ## Migrate data from Rust
 
 The default is `compatibility="strict"`. Set `compatibility="rust"`
-on a typed codec to match two additional Rust behaviors on the desktop
+on a typed codec to match these Rust behaviors on the desktop
 and in PocketPy.
 
 ```python
@@ -201,5 +201,8 @@ assert choice.decode(b"null") is None
 
 All map entries count toward the item limit. The decoder checks each
 value and keeps the last value for a repeated key. Duplicate record
-fields still cause an error. JSON cannot distinguish `Some(None)` from
+fields still cause an error if the schema declares them. In Rust mode,
+the decoder ignores repeated unknown record fields. It reads the token
+`-0` as zero for `I128`. The token `-0.0` is invalid for all integer fields.
+JSON cannot distinguish `Some(None)` from
 `None` on input. Use bincode if you must keep that distinction.

@@ -106,6 +106,7 @@ class _Buffer:
     def __init__(self, codec, data):
         self.data = data
         self.pos = 0
+        self.rust = codec.rust
         self.items = codec.max_items
         self.limit = codec.max_bytes
         self.parts = []
@@ -236,7 +237,7 @@ class _Buffer:
             result = {}
             for i in range(count):
                 key = self.transfer(plan[1], None, depth - 1)
-                _check(key not in result)
+                _check(self.rust or key not in result)
                 result[key] = self.transfer(plan[2], None, depth - 1)
             return result
         if write:

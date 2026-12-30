@@ -230,7 +230,8 @@ class _Writer(_Budget):
 
 
 class _Reader(_Budget):
-    def __init__(self, data: bytes, items: int):
+    def __init__(self, data: bytes, items: int, rust: bool):
+        self.rust = rust
         super().__init__(items)
         self.data = data
         self.pos = 0
@@ -286,7 +287,7 @@ class _Reader(_Budget):
             result = {}
             for _ in range(length):
                 key = child(data[0])
-                if key in result:
+                if not self.rust and key in result:
                     raise ValueError("Duplicate map key")
                 result[key] = child(data[1])
             return result
@@ -330,7 +331,7 @@ class BincodeEncoder(Generic[T]):
             raise TypeError("Supply bytes")
         if len(data) > self._bytes:
             raise ValueError("Bincode byte limit exceeded")
-        reader = _Reader(data, self._items)
+        reader = _Reader(data, self._items, self._rust)
         value = reader.read(self._schema, self._depth)
         if not self._rust and reader.pos != len(data):
             raise ValueError("Unexpected trailing bytes")
@@ -393,9 +394,11 @@ def _json_float(value, size, write):
     return value
 
 
-def _token(token: str) -> int | float:
-    # Rust reads -0 as a float. Larger integers can be float inputs.
-    if token == "-0" or len(token) > 40:
+def _token(token: str) -> Any:
+    if token == "-0":
+        from ._json_codec import NegativeZero
+        return NegativeZero
+    if len(token) > 40:
         from .api import _finite_float
         return _finite_float(token)
     return int(token)

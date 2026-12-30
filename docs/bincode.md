@@ -143,11 +143,13 @@ FREENET_TEST_RUST=1 FREENET_TEST_POCKETPY=1 python -m unittest tests.test_guest_
 - The defaults are `max_bytes=67108864`, `max_items=1000000` and
   `max_depth=64`. The item budget counts list elements and map entries
   across the whole value. The maximum supported depth is 128.
-- The default `compatibility="strict"` rejects trailing bytes.
+- The default `compatibility="strict"` rejects trailing bytes and
+  duplicate map keys.
   Use `BincodeEncoder(U8, compatibility="rust")` to read the first
   value and ignore trailing bytes, as in Rust bincode 1. The input
-  byte limit includes those bytes. Both modes reject incomplete
-  values, duplicate map keys and invalid tags.
+  byte limit includes those bytes. In Rust mode the last value for
+  each map key wins. Each entry counts toward the item limit.
+  Both modes reject incomplete values and invalid tags.
 - Use default Serde field layouts and bincode 1.
   Custom Serde implementations and variable integer encoding require
   a separate codec.

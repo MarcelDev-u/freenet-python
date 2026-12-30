@@ -4,7 +4,7 @@ from _sdk_bincode import atom, convert, text
 from long_v1 import long
 
 from freenet import serde
-from freenet._json_codec import map_or_record
+from freenet._json_codec import NegativeZero, map_or_record
 
 
 class Reader:
@@ -79,7 +79,9 @@ class Reader:
             return False
         if token == b"null":
             return None
-        if fractional or token == b"-0":
+        if token == b"-0":
+            return NegativeZero
+        if fractional:
             return convert(atom(token, 4), 8)
         try:
             raw = atom(token, 3 if c == 45 else 2)
