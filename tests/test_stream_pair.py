@@ -49,6 +49,33 @@ class PairTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(StreamError):
             sender.send_chunk(b"ab")
 
+    async def test_unread_iterator(self):
+        for close in (True, False):
+            with self.subTest(close=close):
+                handle, sender = ws_stream_pair(StreamHeader(1, 8, "raw"))
+                stream = handle.into_stream()
+                sender.send_chunk(b"queued")
+                if close:
+                    await stream.aclose()
+                    await stream.aclose()
+                else:
+                    del stream
+                    gc.collect()
+                with self.assertRaises(StreamError) as error:
+                    sender.send_chunk(b"ab")
+                self.assertEqual(error.exception.kind, "channel_closed")
+                with self.assertRaises(RuntimeError):
+                    handle.into_stream()
+
+    async def test_iterator_owns_reader(self):
+        handle, sender = ws_stream_pair(StreamHeader(1, 2, "raw"))
+        stream = handle.into_stream()
+        del handle
+        gc.collect()
+        with sender:
+            sender.send_chunk(b"ab")
+        self.assertEqual([x async for x in stream], [b"ab"])
+
     async def test_lengths(self):
         for size, n, kind in [(0, 0, None), (1, 1, None),
                               (1, CHUNK_SIZE + 1, None),
