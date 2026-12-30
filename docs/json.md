@@ -215,3 +215,14 @@ String keys and record field names can still use escapes.
 
 JSON cannot distinguish `Some(None)` from `None` on input.
 Use bincode if you must keep that distinction.
+
+## Unicode validation
+
+Both Python modes check all strings and keys before they skip unknown
+fields. For example, a record with only a declared `value` field rejects
+`{"value":7,"extra":"\ud800"}`. The escape needs a second surrogate to
+form a Unicode character. A valid pair such as `"\ud83d\ude00"` passes.
+
+Rust can skip an unpaired surrogate inside an ignored value. Python
+keeps the same Unicode check across schema versions, including when a
+later version starts to read that field.

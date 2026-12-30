@@ -17,6 +17,10 @@ desktop Python and PocketPy. It does not relax native frame validation.
 | JSON `-0.0` for an integer | Reject | Reject |
 | Encode a present unit value as JSON | Reject | Write `null` |
 
+Both modes reject unpaired Unicode surrogate escapes, even in fields
+that the schema ignores. Rust can skip these escapes in ignored values.
+This difference is intentional. See [JSON validation](json.md#unicode-validation).
+
 Both modes enforce byte, depth and collection limits. The JSON decoder
 cannot recover the difference between an absent option and a present
 unit from `null`. Use [bincode](bincode.md) if you need that distinction.

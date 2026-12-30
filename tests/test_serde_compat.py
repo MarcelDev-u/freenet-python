@@ -176,6 +176,17 @@ class CompatibilityTests(unittest.TestCase):
                     value = codec.decode(frame[1:])
                     self.assertEqual(codec.encode(value), expected)
 
+    def test_unicode_in_ignored_fields(self):
+        for mode in ("strict", "rust"):
+            codec = JsonEncoder(Record, compatibility=mode)
+            for raw in (br'{"value":7,"extra":"\ud800"}',
+                        br'{"value":7,"extra":{"\udc00":1}}'):
+                with self.subTest(mode=mode, raw=raw), self.assertRaises(
+                        ValueError):
+                    codec.decode(raw)
+            valid = br'{"value":7,"extra":"\ud83d\ude00"}'
+            self.assertEqual(codec.decode(valid), Record(7))
+
     def test_strict_keys_and_overflow(self):
         codec = JsonEncoder(dict[I128, U8])
         self.assertEqual(codec.decode(b'{"\\u0031":7}'), {1: 7})
