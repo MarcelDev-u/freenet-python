@@ -63,6 +63,13 @@ def process(data, params, ctx, event):
     if len(data) > 256:
         ctx.put_contract(data, b"test", params)
         return None
+    if data == b"related":
+        ctx.update_contract(params, data, b"")
+        ctx.put_contract(data, b"", data, {params: data, data: None})
+        ctx.delta_related(params, params, data)
+        ctx.update_related(params, params, data)
+        ctx.update_related(params, params, data, b"")
+        return None
     if data == b"ask":
         ctx.ask(12, b"Choose", b"yes", b"no")
         return None
@@ -100,7 +107,9 @@ class EventTests(unittest.TestCase):
     def test_invalid_operations(self):
         for body in ('ctx.get_contract(42)', 'ctx.ask(b"id", b"no")',
                      'ctx.ask(0)', 'ctx.unsubscribe()', 't.reply(b"x")',
-                     'ctx.send_delegate(p)', 'ctx.reply(payload=m)'):
+                     'ctx.send_delegate(p)', 'ctx.reply(payload=m)',
+                     'ctx.put_contract(m,p,m,{p: True})',
+                     'ctx.update_related(m,m)', 'ctx.delta_related(m,m)'):
             hook = f"def process(m,p,ctx,e): {body}; return None"
             with self.subTest(body=body), self.assertRaises(ValueError):
                 static.translate(hook, "delegate")
@@ -167,5 +176,12 @@ fn events() {
     assert!(context_updated(&vec![0; DelegateContext::MAX_SIZE]).is_none());
     assert!(send_delegate(&[0; 63], b"").is_none());
     assert!(contract_id(&[0; 31]).is_none());
+    let id = ContractInstanceId::new([1; 32]);
+    let related = vec![(id, None), (id, Some(vec![1].into()))];
+    assert!(put_contract(b"", b"", b"", related).is_none());
+    let req = put_contract(b"a", b"b", b"c", vec![(id, None)]).unwrap();
+    let mut states = req.related_contracts.states();
+    assert_eq!(states.next(), Some((&id, &None)));
+    assert!(states.next().is_none());
 }
 """

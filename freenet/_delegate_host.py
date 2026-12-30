@@ -107,18 +107,48 @@ class _Program:
             code = f"({code}).to_vec()"
         return kind, code
 
+    def related(self, node: ast.expr) -> str:
+        if not isinstance(node, ast.Dict):
+            _fail(node, "Use a dictionary of related states")
+        pairs = []
+        for key, value in zip(node.keys, node.values):
+            if key is None:
+                _fail(node, "Supply each related ID")
+            typ, ident = self.expression(key)
+            if typ != "bytes":
+                _fail(key, "Use a raw contract ID")
+            state = "None"
+            if not (isinstance(value, ast.Constant) and value.value is None):
+                typ, data = self.expression(value)
+                if typ != "bytes":
+                    _fail(value, "Supply a state as bytes or None")
+                state = f"Some(({data}).to_vec().into())"
+            pairs.append(f"(contract_id({ident})?, {state})")
+        return "vec![" + ", ".join(pairs) + "]"
+
     def action(self, node: ast.Call, attr: ast.Attribute) -> str:
         if (not isinstance(attr.value, ast.Name)
                 or attr.value.id != self.host or node.keywords):
             _fail(node, "Use a delegate method with positional arguments")
         args = []
         for i, arg in enumerate(node.args):
+            if attr.attr == "put_contract" and i == 3:
+                args.append(self.related(arg))
+                continue
             kind, code = self.expression(arg)
             expected = "int" if attr.attr == "ask" and i == 0 else "bytes"
             if kind != expected:
                 _fail(arg, f"Expected {expected}")
             args.append(code)
-        if attr.attr == "ask":
+        if attr.attr == "put_contract" and len(args) == 3:
+            args.append("vec![]")
+        if attr.attr in ("update_contract", "update_related"):
+            related = attr.attr == "update_related"
+            minimum = 3 if related else 2
+            if len(args) not in (minimum, minimum + 1):
+                _fail(node, "Supply IDs, state and an optional delta")
+            message = events.update(related, args)
+        elif attr.attr == "ask":
             if len(args) < 2:
                 _fail(node, "Supply the request ID and prompt")
             choices = ", ".join(f"ClientResponse::new(({x}).to_vec())"
@@ -145,8 +175,7 @@ class _Program:
             elif (self.callbacks and isinstance(stmt, ast.Expr)
                   and isinstance(stmt.value, ast.Call)
                   and isinstance(stmt.value.func, ast.Attribute)
-                  and (stmt.value.func.attr in events.ACTIONS
-                       or stmt.value.func.attr == "ask")):
+                  and stmt.value.func.attr in events.METHODS):
                 lines.append(self.action(stmt.value, stmt.value.func))
             elif (isinstance(stmt, ast.Expr)
                   and isinstance(stmt.value, ast.Call)

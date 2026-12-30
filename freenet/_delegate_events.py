@@ -26,14 +26,39 @@ ACTIONS = {
     "context_updated": (1, "context_updated({0})?"),
     "send_delegate": (2, "send_delegate({0}, {1})?"),
     "get_contract": (1, "GetContractRequest::new(contract_id({0})?)"),
-    "put_contract": (3, "put_contract({0}, {1}, {2})"),
-    "update_contract": (2, "UpdateContractRequest::new(contract_id({0})?, "
-                        "UpdateData::State(({1}).to_vec().into()))"),
+    "put_contract": (4, "put_contract({0}, {1}, {2}, {3})?"),
     "delta_contract": (2, "UpdateContractRequest::new(contract_id({0})?, "
                        "UpdateData::Delta(({1}).to_vec().into()))"),
+    "delta_related": (3, "UpdateContractRequest::new(contract_id({0})?, "
+                      "UpdateData::RelatedDelta {{ "
+                      "related_to: contract_id({1})?, "
+                      "delta: ({2}).to_vec().into() }})"),
     "subscribe": (1, "SubscribeContractRequest::new(contract_id({0})?)"),
     "unsubscribe": (1, "UnsubscribeContractRequest::new(contract_id({0})?)"),
 }
+
+
+METHODS = set(ACTIONS) | {"update_contract", "update_related", "ask"}
+
+
+def update(related: bool, args: list[str]) -> str:
+    """Select the state variant that matches the optional delta."""
+    target, *parts = args
+    fields = []
+    variant = "State"
+    if related:
+        variant = "RelatedState"
+        fields.append(f"related_to: contract_id({parts.pop(0)})?")
+    state = f"({parts[0]}).to_vec().into()"
+    fields.append(f"state: {state}")
+    if len(parts) == 2:
+        variant += "AndDelta"
+        fields.append(f"delta: ({parts[1]}).to_vec().into()")
+    body = f"({state})"
+    if len(fields) > 1:
+        body = " { " + ", ".join(fields) + " }"
+    return (f"UpdateContractRequest::new(contract_id({target})?, "
+            f"UpdateData::{variant}{body})")
 
 
 def manifest(decorators: list[ast.expr]) -> str:
@@ -170,12 +195,18 @@ fn contract_id(id: &[u8]) -> Option<ContractInstanceId> {
     Some(ContractInstanceId::new(id.try_into().ok()?))
 }
 
-fn put_contract(code: &[u8], params: &[u8], state: &[u8])
-    -> PutContractRequest {
+fn put_contract(code: &[u8], params: &[u8], state: &[u8],
+                related: Vec<(ContractInstanceId, Option<State<'static>>)>)
+    -> Option<PutContractRequest> {
+    let mut states = std::collections::HashMap::new();
+    for (key, value) in related {
+        if states.insert(key, value).is_some() { return None; }
+    }
     let contract = WrappedContract::new(
         ContractCode::from(code.to_vec()).into(), params.to_vec().into());
-    PutContractRequest::new(ContractWasmAPIVersion::V1(contract).into(),
-                            state.to_vec().into(), RelatedContracts::new())
+    Some(PutContractRequest::new(
+        ContractWasmAPIVersion::V1(contract).into(), state.to_vec().into(),
+        states.into()))
 }
 
 fn send_delegate(key: &[u8], payload: &[u8]) -> Option<OutboundDelegateMsg> {
