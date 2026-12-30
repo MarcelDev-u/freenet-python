@@ -1,6 +1,24 @@
 """Compose byte-oriented contracts in CPython or a PocketPy guest."""
 
 
+# Keep the signed values from freenet_stdlib::delegate_host::error_codes.
+SUCCESS = 0
+ERR_NOT_IN_PROCESS = -1
+ERR_SECRET_NOT_FOUND = -2
+ERR_STORAGE_FAILED = -3
+ERR_INVALID_PARAM = -4
+ERR_CONTEXT_TOO_LARGE = -5
+ERR_BUFFER_TOO_SMALL = -6
+ERR_CONTRACT_NOT_FOUND = -7
+ERR_STORE_ERROR = -8
+ERR_MEMORY_BOUNDS = -9
+ERR_CONTRACT_CODE_NOT_REGISTERED = -10
+ERR_DEPTH_EXCEEDED = -20
+ERR_CREATIONS_EXCEEDED = -21
+ERR_INVALID_WASM = -23
+ERR_STORE_FAILED = -24
+
+
 def pack(*values):
     """Prefix each byte string with a four-byte little-endian length."""
     chunks = []

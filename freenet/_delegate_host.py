@@ -8,6 +8,10 @@ from typing import NoReturn
 from . import _delegate_events as events, _hooks
 
 
+_CREATE = ("ctx.create_delegate({0}, {1}, ({2}).try_into().ok()?, "
+           "({3}).try_into().ok()?)")
+
+
 # Each entry specifies the result, argument count and Rust expression.
 _CALLS = {
     "log": ("bool", 1, "{{ freenet_stdlib::log::info("
@@ -35,10 +39,11 @@ _CALLS = {
                      "ctx.list_secrets({0}).iter().map(Vec::as_slice))"),
     "get_contract_state": ("bytes", 1, "ctx.get_contract_state("
                            "({0}).try_into().ok()?)"),
-    "create_delegate": ("bytes", 4,
-                        "{{ let (id, hash) = ctx.create_delegate({0}, {1}, "
-                        "({2}).try_into().ok()?, ({3}).try_into().ok()?"
-                        ").ok()?; [id, hash].concat() }}"),
+    "create_delegate": ("bytes", 4, "{{ let (id, hash) = " + _CREATE +
+                        ".ok()?; [id, hash].concat() }}"),
+    "try_create_delegate": ("creation", 4, "match " + _CREATE + " {{ "
+                            "Ok((id, hash)) => (0i64, [id, hash].concat()), "
+                            "Err(code) => (i64::from(code), Vec::new()), }}"),
 }
 _OPTIONAL = {"get_contract_state", "get_secret", "get_secret_len"}
 _TYPES = {"bytes": bytes, "int": int, "bool": bool}
@@ -217,11 +222,24 @@ class _Program:
                                                "remove_secret", "log"}):
                 _, code = self.value(stmt.value)
                 lines.append(f"if !{code} {{ return None; }}")
-            elif (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
-                  and isinstance(stmt.targets[0], ast.Name)):
-                name = stmt.targets[0].id
+            elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                target = stmt.targets[0]
                 kind, code = self.value(stmt.value, keep=True)
                 local = f"_v{len(self.env)}"
+                if kind == "creation":
+                    if (not isinstance(target, ast.Tuple)
+                            or len(target.elts) != 2
+                            or not isinstance(target.elts[0], ast.Name)
+                            or not isinstance(target.elts[1], ast.Name)):
+                        _fail(stmt, "Assign the status and the delegate key")
+                    status, key = target.elts[0].id, target.elts[1].id
+                    self.bind(stmt, status, "int", local)
+                    self.bind(stmt, key, "bytes", local + "_key.as_slice()")
+                    lines.append(f"let ({local}, {local}_key) = {code};")
+                    continue
+                if not isinstance(target, ast.Name):
+                    _fail(stmt, "Assign one name")
+                name = target.id
                 if self.optional(stmt.value):
                     self.options[name] = local
                     ref = local + (".as_deref()?" if kind == "bytes" else "?")
