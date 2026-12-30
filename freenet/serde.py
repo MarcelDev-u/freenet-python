@@ -415,7 +415,9 @@ def _json_plan(plan: _Plan):
         return ("unit",)
     if kind in ("list", "map"):
         return (kind, *data)
-    if kind in ("enum", "variants"):
+    if kind == "enum":
+        return kind, data[0].__members__.items()
+    if kind == "variants":
         return kind, data[1]
     return kind, data
 

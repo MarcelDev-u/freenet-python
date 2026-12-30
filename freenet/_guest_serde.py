@@ -325,6 +325,8 @@ def positional(record):
 
 def _json_plan(schema):
     plan = _plan(schema)
+    if plan[0] == "enum":
+        return "enum", zip(plan[2], plan[1])
     if plan[0] == "record":
         def record(items):
             return schema(*[items[k] for k, spec in plan[1]])

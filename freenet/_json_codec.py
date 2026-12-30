@@ -97,11 +97,11 @@ class Transfer:
             _check(len(value.pairs) == 1)
             value = dict(value.pairs)
         if kind == "enum":
-            for member in plan[1]:
+            for name, member in plan[1]:
                 if write and member is value:
-                    return member.name
+                    return name
                 if not write:
-                    if value == member.name or value == {member.name: None}:
+                    if value == name or value == {name: None}:
                         return member
             raise ValueError("Unknown JSON enum member")
         if kind == "variants":

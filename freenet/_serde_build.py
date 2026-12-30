@@ -223,10 +223,11 @@ class _Lower(ast.NodeTransformer):
                for dec in node.decorator_list):
             raise ValueError("Use @dataclass without arguments in PocketPy")
         if any(_name(b) == "Enum" for b in node.bases):
-            members = [f"{name}.{x.targets[0].id}" for x in node.body
-                       if isinstance(x, ast.Assign)
-                       and isinstance(x.targets[0], ast.Name)]
-            plan = f"('enum', [{', '.join(members)}])"
+            names = [x.targets[0].id for x in node.body
+                     if isinstance(x, ast.Assign)
+                     and isinstance(x.targets[0], ast.Name)]
+            members = [f"{name}.{key}" for key in names]
+            plan = f"('enum', [{', '.join(members)}], {names!r})"
         elif any(_name(dec) == "dataclass" for dec in node.decorator_list):
             fields = []
             for item in node.body:
