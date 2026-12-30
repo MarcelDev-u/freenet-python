@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "freenet-async"
-version = "0.2.0.dev3"
+version = "0.2.0.dev4"
 description = "Async Python client for Freenet contracts over WebSockets"
 readme = "README.md"
 requires-python = ">=3.10"
