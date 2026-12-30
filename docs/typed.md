@@ -100,8 +100,13 @@ requested states. Validation cannot start subscriptions. Request only
 IDs that are missing. Use the three-argument hook without `related_keys`
 or `validate_related`.
 
-Only the Rust validation entry point receives this map. Other entry
-points check local rules with an empty map. Use `requires` in `merge`
+Only the Rust validation entry point receives this map. With a
+three-argument validator, the SDK calls it only from this entry point.
+Check the input and result of your update hook. Check state in the
+summary and delta hooks if they require local checks. The SDK still
+calls one- and two-argument validators for these local checks.
+
+Use `requires` in `merge`
 if the update itself needs related data. See the [complete
 example](../tests/test_validation.py) and [node
 test](../tests/live_validation.py).
