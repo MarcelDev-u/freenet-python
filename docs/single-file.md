@@ -119,3 +119,29 @@ Anyone with the WASM can read bundled source. This includes whole imported
 modules from the project and installed Python packages. Remove secrets
 and check distribution rights before you share the module. PocketPy has
 different built-ins from CPython. Test the result on a local node.
+
+## Declare that updates validate their output
+
+By default, the node can check the state before and after updates.
+To let it skip those checks for a key it already stores, import
+`update_validates` directly and decorate `update` or `update_batch`.
+For example, replace the update hook above with this code.
+
+```python
+from freenet.guest import update_validates
+
+@update_validates
+def update(state, data, delta):
+    return max(state, data) if len(data) == 1 else b""
+```
+
+You promise to treat every input as untrusted, including full states,
+and to reject updates unless the resulting state passes `validate`.
+All three backends keep their local checks. The compiler rejects this
+option with `related_keys`, `validate_related` or the three-argument
+`validate` hook. Use it only when validity is independent of related
+contracts.
+
+This adds the Rust macro's `__frnt__update_validates` export. The change
+affects the WASM hash and the contract key, even with the same parameters.
+Nodes that ignore the export still perform their usual checks.

@@ -199,7 +199,7 @@ def translate(source: str, kind: str = "contract", *,
         raise ValueError("Select contract or delegate")
     if len(source) > 65536:
         raise ValueError("Source exceeds 65536 characters")
-    tree = _batch_compile.parse(source, kind)
+    tree, marker = _batch_compile.parse(source, kind)
     tree = _imports.resolve(_rejection.imports(tree, kind), root)
     if sum(1 for _ in ast.walk(tree)) > 1024:
         raise ValueError("Source exceeds 1024 syntax nodes")
@@ -225,7 +225,7 @@ def translate(source: str, kind: str = "contract", *,
     wrapper = _hooks.DELEGATE
     if kind == "contract":
         wrapper = _hooks.contract(_hooks.RELATED.keys() - allowed,
-                                  update=update)
+                                  update=update, marker=marker)
     header = ["#![allow(unused_parens)]", wrapper, _HELPERS]
     return "\n".join(header + parts) + "\n"
 
