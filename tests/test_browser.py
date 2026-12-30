@@ -3,9 +3,9 @@
 import asyncio
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from freenet._browser import ClientConnection, endpoint, State
+from freenet._browser import ClientConnection, connect, endpoint, State
 
 
 class BrowserTests(unittest.IsolatedAsyncioTestCase):
@@ -58,3 +58,36 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
         self.socket.onmessage(SimpleNamespace(data="wrong"))
         with self.assertRaisesRegex(OSError, "binary"):
             await self.ws.recv()
+
+    async def test_not_open(self):
+        self.socket.bufferedAmount = 1024 * 1024
+        for state in (0, 2, 3):
+            self.socket.readyState = state
+            with self.assertRaisesRegex(OSError, "closed"):
+                await asyncio.wait_for(self.ws.send(b"test"), 0.5)
+        self.socket.send.assert_not_called()
+
+    @patch("freenet._browser.import_module")
+    async def test_buffered(self, module):
+        module.return_value.to_js.side_effect = bytes
+        self.socket.bufferedAmount = 512 * 1024 + 1
+        pending = asyncio.create_task(self.ws.send(b"data"))
+        await asyncio.sleep(0)
+        self.socket.send.assert_not_called()
+        self.socket.bufferedAmount -= 1
+        await asyncio.wait_for(pending, 1)
+        self.socket.send.assert_called_once_with(b"data")
+        await self.ws.close(reason="done")
+        self.socket.close.assert_called_once_with(1000, "done")
+
+    @patch("freenet._browser.import_module")
+    async def test_js_errors(self, module):
+        module.return_value.JsException = RuntimeError
+        self.socket.bufferedAmount = 0
+        self.socket.send.side_effect = RuntimeError("private")
+        with self.assertRaisesRegex(OSError, "send failed"):
+            await self.ws.send(b"data")
+        module.return_value.WebSocket.new.side_effect = RuntimeError("private")
+        with self.assertRaisesRegex(OSError, "open failed"):
+            await connect("ws://node", max_size=10, open_timeout=1,
+                          additional_headers={"encoding-protocol": "native"})
