@@ -70,6 +70,9 @@ def main():
         if (dist.name != "freenet-async"
                 or source.name != f"freenet_async-{dist.version}.tar.gz"):
             raise SystemExit("Incorrect project name or version")
+        classifiers = dist.metadata.get_all("Classifier", [])
+        if len(set(classifiers)) != len(classifiers):
+            raise SystemExit("Duplicate project classifier")
         description = dist.metadata.get("Description", "")
         expected = (ROOT / "README.md").read_text(encoding="utf-8")
         if description.strip() != expected.strip() or not render(description):
