@@ -128,6 +128,28 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             results = await asyncio.gather(a.assemble(), b.assemble())
             self.assertEqual(results, [PEERS, FRAMES["fetched"]])
 
+    async def test_ready_reply_bypasses_waiting_readers(self):
+        self.events = [pack("<IIIQI", 0, 5, i, len(OK), 1) for i in range(3)]
+        async with self.session as session:
+            await session.send(QUERY)
+            handles = [await session.next_stream() for _ in range(3)]
+            tasks = [asyncio.create_task(h.assemble()) for h in handles]
+            try:
+                await asyncio.sleep(0)
+                self.events = [block(2, OK)]
+                await session.send(QUERY)
+                self.assertEqual(await asyncio.wait_for(tasks[2], 0.5), OK)
+                self.assertFalse(tasks[0].done())
+                self.assertFalse(tasks[1].done())
+                self.events = [block(1, OK), block(0, OK), PEERS]
+                await session.send(QUERY)
+                self.assertEqual(await asyncio.gather(*tasks[:2]), [OK, OK])
+                self.assertEqual(await session.recv(), PEERS)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
     async def test_reverse_interleaved(self):
         first, last = chunks(PEERS)
         self.events = [last, block(2, OK), first]
