@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from struct import pack
 
-from . import wire
+from . import _native_responses, wire
 from .delegates import (
     ApplicationMessage, ContextUpdated, DelegateKey, DelegateResponse,
     Inbound, Outbound, RequestUserInput, UserInputResponse,
@@ -17,6 +17,10 @@ from .reports import (
 from .wire import (
     ContractNotFound, Key, ProtocolError, Response, decode_key,
 )
+
+
+DelegateReply = _native_responses.DelegateReply
+encode_response = _native_responses.encode_response
 
 
 def _size(data: bytes) -> bytes:
