@@ -1,0 +1,157 @@
+"""Check the migration cases against Rust and a PocketPy delegate."""
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+from freenet import BincodeEncoder, JsonEncoder
+from freenet.serde import Option, Some, U8
+from tests.test_guest_serde import build, process
+from tests.test_serde import CRATE
+
+
+@dataclass
+class Record:
+    value: U8
+
+
+CASES = [
+    (b"\x00\x07tail", b"\x07"),
+    (b'\x01{"a":1,"a":2}', b'{"a":2}'),
+    (b'\x01{"a":256,"a":2}', b"reject"),
+    (b'\x01{"a":2,"a":256}', b"reject"),
+    (b'\x02{"value":1,"value":2}', b"reject"),
+    (b"\x03", b"null"),
+    (b'\x04{"x":{"a":1,"a":2}}', b'{"x":{"a":2}}'),
+]
+GUEST = """
+from dataclasses import dataclass
+from freenet import BincodeEncoder, JsonEncoder
+from freenet.serde import Option, Some, U8
+
+@dataclass
+class Record:
+    value: U8
+
+codecs = [
+    BincodeEncoder(U8, compatibility="rust"),
+    JsonEncoder(dict[str, U8], compatibility="rust"),
+    JsonEncoder(Record, compatibility="rust"),
+    JsonEncoder(Option[Option[U8]], compatibility="rust"),
+    JsonEncoder(dict[str, dict[str, U8]], compatibility="rust"),
+]
+
+def process(data):
+    codec = codecs[data[0]]
+    try:
+        if data[0] == 3:
+            return codec.encode(Some(None))
+        return codec.encode(codec.decode(data[1:]))
+    except ValueError:
+        return b"reject"
+"""
+RUST = """
+use freenet_stdlib::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap as Map;
+use std::io;
+
+#[derive(Serialize, Deserialize)]
+struct Record { value: u8 }
+
+fn json<T: Serialize + serde::de::DeserializeOwned>(data: &[u8]) -> Vec<u8> {
+    JsonEncoder::<T>::deserialize(data)
+        .and_then(|v| JsonEncoder::<T>::serialize(&v))
+        .unwrap_or_else(|_| b"reject".to_vec())
+}
+
+fn main() {
+    let inputs: Vec<Vec<u8>> = serde_json::from_reader(io::stdin()).unwrap();
+    let mut replies = Vec::new();
+    for input in inputs {
+        let data = &input[1..];
+        let result = match input[0] {
+            0 => vec![BincodeEncoder::<u8>::deserialize(data).unwrap()],
+            1 => json::<Map<String, u8>>(data),
+            2 => json::<Record>(data),
+            3 => JsonEncoder::<Option<Option<u8>>>::serialize(&Some(None))
+                .unwrap(),
+            4 => json::<Map<String, Map<String, u8>>>(data),
+            _ => unreachable!(),
+        };
+        replies.push(result);
+    }
+    serde_json::to_writer(io::stdout(), &replies).unwrap();
+}
+"""
+
+
+class CompatibilityTests(unittest.TestCase):
+    def test_strict(self):
+        for codec in BincodeEncoder, JsonEncoder:
+            with self.assertRaises(ValueError):
+                codec(U8, compatibility="unsupported")
+        with self.assertRaises(ValueError):
+            BincodeEncoder(U8).decode(b"\x07tail")
+        with self.assertRaises(ValueError):
+            JsonEncoder(dict[str, U8]).decode(b'{"a":1,"a":2}')
+        with self.assertRaises(ValueError):
+            JsonEncoder(Option[Option[U8]]).encode(Some(None))
+
+    def test_desktop(self):
+        codecs = [
+            BincodeEncoder(U8, compatibility="rust"),
+            JsonEncoder(dict[str, U8], compatibility="rust"),
+            JsonEncoder(Record, compatibility="rust"),
+            JsonEncoder(Option[Option[U8]], compatibility="rust"),
+            JsonEncoder(dict[str, dict[str, U8]], compatibility="rust"),
+        ]
+        for frame, expected in CASES:
+            codec = codecs[frame[0]]
+            with self.subTest(frame=frame):
+                if expected == b"reject":
+                    with self.assertRaises(ValueError):
+                        codec.decode(frame[1:])
+                elif frame[0] == 3:
+                    self.assertEqual(codec.encode(Some(None)), expected)
+                    self.assertIsNone(codec.decode(expected))
+                else:
+                    value = codec.decode(frame[1:])
+                    self.assertEqual(codec.encode(value), expected)
+
+    def test_limits(self):
+        with self.assertRaises(ValueError):
+            BincodeEncoder(U8, compatibility="rust", max_bytes=1).decode(
+                b"\x07tail")
+        with self.assertRaises(ValueError):
+            JsonEncoder(dict[str, U8], compatibility="rust",
+                        max_items=1).decode(b'{"a":1,"a":2}')
+        with self.assertRaises(ValueError):
+            JsonEncoder(Option[U8], compatibility="rust").encode(Some(None))
+        with self.assertRaises(ValueError):
+            JsonEncoder(U8, compatibility="rust").decode(b"1 true")
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_RUST"), "needs Rust")
+    def test_rust(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text(
+                CRATE.replace("sdk-schema", "sdk-compat-typed"))
+            (root / "src").mkdir()
+            (root / "src/main.rs").write_text(RUST)
+            frames = json.dumps([list(data) for data, _ in CASES])
+            result = subprocess.check_output(
+                ["cargo", "run", "--quiet"], cwd=root, input=frames.encode())
+            self.assertEqual(json.loads(result), [list(v) for _, v in CASES])
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY"), "needs Zig")
+    def test_guest(self):
+        with TemporaryDirectory() as tmp:
+            guest = build(Path(tmp), GUEST, "delegate")
+            for frame, expected in CASES:
+                with self.subTest(frame=frame):
+                    self.assertEqual(process(guest, frame), expected)
