@@ -93,6 +93,7 @@ class Subscriptions(Transport):
     @asynccontextmanager
     async def _subscription(
         self, key: bytes, kind: str, frame: bytes, confirm: bool,
+        *, resume: bool = False,
     ) -> AsyncIterator[Subscription]:
         decoder = wire.Decoder(max_size=self._max_size)
         pending: deque[wire.Response] = deque()
@@ -119,6 +120,10 @@ class Subscriptions(Transport):
                         raise wire.ProtocolError("Unexpected reply")
                     if first is None:
                         first = event
+                        if resume:
+                            # The new base covers only the main contract.
+                            pending = deque(item for item in pending
+                                            if item.related_to is not None)
                     if not confirm:
                         break
                     await _send(ws, wire.subscribe(key))
@@ -141,6 +146,10 @@ class Subscriptions(Transport):
         instance = wire.decode_key(key)
         frame = wire.subscribe(instance, summary)
         return self._subscription(instance, "subscribe", frame, False)
+
+    def _resume(self, key: bytes) -> AsyncContextManager[Subscription]:
+        frame = wire.get(key, subscribe=True, blocking_subscribe=True)
+        return self._subscription(key, "get", frame, True, resume=True)
 
     def get_and_subscribe(
         self, key: wire.Key, *, fetch_contract: bool = False,

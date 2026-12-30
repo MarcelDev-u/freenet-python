@@ -221,7 +221,7 @@ class Client(Delegates, Subscriptions):
             try:
                 if acknowledged:
                     # Reusing the original summary can replay a delta.
-                    async with self.get_and_subscribe(key) as sub:
+                    async with self._resume(key) as sub:
                         yield wire.Response("notification", key,
                                             sub.initial.data)
                         async for event in sub:
