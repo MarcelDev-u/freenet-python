@@ -56,8 +56,9 @@ class Transfer:
             for member in plan[1]:
                 if write and member is value:
                     return member.name
-                if not write and type(value) is str and member.name == value:
-                    return member
+                if not write:
+                    if value == member.name or value == {member.name: None}:
+                        return member
             raise ValueError("Unknown JSON enum member")
         if kind == "variants":
             for variant in plan[1]:
@@ -67,19 +68,38 @@ class Transfer:
                     if not record[1]:
                         return name
                     return {name: child(variant, value)}
-                if not write and not record[1] and value == name:
-                    return record[2]()
+                if not write and not record[1]:
+                    if value == name or value == {name: None}:
+                        return record[2]()
                 if (not write and record[1] and type(value) is dict
                         and len(value) == 1 and name in value):
                     return child(variant, value[name])
             raise ValueError("Unknown JSON variant")
         if kind == "record":
-            result = {}
+            fields, cls = plan[1], plan[2]
+            positional = getattr(cls, "_sdk_positional", False)
             if write:
-                _check(type(value) is plan[2])
+                _check(type(value) is cls)
+                if positional:
+                    if not fields:
+                        return None
+                    items = [child(t, getattr(value, k)) for k, t in fields]
+                    return items[0] if len(fields) == 1 else items
             else:
+                if positional and not fields:
+                    _check(value is None)
+                    return cls()
+                if positional and len(fields) == 1:
+                    value = [value]
+                if positional or type(value) is list:
+                    _check(type(value) is list and len(value) == len(fields))
+                    mapped = {}
+                    for i, entry in enumerate(fields):
+                        mapped[entry[0]] = value[i]
+                    value = mapped
                 _check(type(value) is dict)
-            for name, spec in plan[1]:
+            result = {}
+            for name, spec in fields:
                 if write:
                     item = getattr(value, name)
                 elif name in value:

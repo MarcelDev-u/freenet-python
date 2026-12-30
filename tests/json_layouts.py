@@ -1,10 +1,15 @@
 """Use the same positional records in the client and the guest."""
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Annotated
 
 from freenet import BincodeEncoder, JsonEncoder
 from freenet.serde import I16, U8, Variants, positional
+
+
+class Status(Enum):
+    Enabled = 1
 
 
 class Change:
@@ -32,6 +37,7 @@ class Swap(Change):
 @dataclass
 class SetValue(Change):
     value: I16
+    flag: bool | None
 
 
 @positional
@@ -42,6 +48,7 @@ class Unit:
 
 @dataclass
 class Record:
+    status: Status
     unit: Unit
     amount: Count
     pair: Swap

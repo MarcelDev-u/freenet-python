@@ -9,22 +9,26 @@ import unittest
 
 from freenet import JsonEncoder
 from tests.json_layouts import (
-    BINARY, JSON, Count, Record, SetValue, Stop, Swap, Unit,
+    BINARY, JSON, Count, Record, SetValue, Status, Stop, Swap, Unit,
 )
 from tests.test_guest_serde import build, process
 from tests.test_serde import CRATE
 
 
-VALUE = Record(Unit(), Count(-12), Swap(1, 2),
-               [Stop(), Count(-71), Swap(1, 2), SetValue(-15)])
-DATA = (b'{"unit":null,"amount":-12,"pair":[1,2],"events":'
-        b'["Stop",{"Count":-71},{"Swap":[1,2]},{"SetValue":{"value":-15}}]}')
+VALUE = Record(Status.Enabled, Unit(), Count(-12), Swap(1, 2),
+               [Stop(), Count(-71), Swap(1, 2), SetValue(-15, None)])
+DATA = (b'{"status":"Enabled","unit":null,"amount":-12,"pair":[1,2],'
+        b'"events":'
+        b'["Stop",{"Count":-71},{"Swap":[1,2]},'
+        b'{"SetValue":{"value":-15,"flag":null}}]}')
 BLOB = BINARY.encode(VALUE)
 GOOD = [
     DATA,
-    b'[null,-12,[1,2],' + DATA.split(b'"events":')[1][:-1] + b']',
+    b'["Enabled",null,-12,[1,2],' + DATA.split(b'"events":')[1][:-1] + b']',
+    DATA.replace(b'"Enabled"', b'{"Enabled":null}'),
     DATA.replace(b'"Stop"', b'{"Stop":null}'),
-    DATA.replace(b'{"value":-15}', b'[-15]'),
+    DATA.replace(b'{"value":-15,"flag":null}', b'[-15,null]'),
+    DATA.replace(b',"flag":null', b''),
 ]
 BAD = [
     DATA.replace(b'null', b'{}'),
@@ -34,7 +38,9 @@ BAD = [
     DATA.replace(b'[1,2]', b'[1,256]'),
     DATA.replace(b'-71', b'{"value":-71}'),
     DATA.replace(b'"Stop"', b'{"Stop":0}'),
-    DATA.replace(b'{"value":-15}', b'[]'),
+    DATA.replace(b'"Enabled"', b'{"Enabled":false}'),
+    DATA.replace(b'{"value":-15,"flag":null}', b'[-15]'),
+    DATA.replace(b'{"value":-15,"flag":null}', b'[]'),
     GOOD[1][:-1] + b',false]',
 ]
 GUEST = """
@@ -42,33 +48,42 @@ from json_layouts import BINARY, JSON
 
 def process(message):
     try:
-        if message == b"binary":
-            return BINARY.encode(JSON.decode(JSON.encode(BINARY.decode(
-                %r))))
+        if message[0] == 255:
+            value = BINARY.decode(message[1:])
+            return BINARY.encode(JSON.decode(JSON.encode(value)))
         return JSON.encode(BINARY.decode(BINARY.encode(JSON.decode(message))))
     except ValueError:
         return b"rejected"
-""" % BLOB
+"""
 RUST = """
 use freenet_stdlib::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use std::collections::BTreeMap;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
 struct Unit;
 #[derive(Serialize, Deserialize)]
 struct Count(i16);
 #[derive(Serialize, Deserialize)]
 struct Swap(u8, u8);
 #[derive(Serialize, Deserialize)]
-enum Change { Stop, Count(i16), Swap(u8, u8), SetValue { value: i16 } }
+enum Change {
+    Stop, Count(i16), Swap(u8, u8),
+    SetValue { value: i16, flag: Option<bool> },
+}
 #[derive(Serialize, Deserialize)]
-struct Record { unit: Unit, amount: Count, pair: Swap, events: Vec<Change> }
+enum Status { Enabled }
+#[derive(Serialize, Deserialize)]
+struct Record {
+    status: Status, unit: Unit, amount: Count, pair: Swap, events: Vec<Change>,
+}
 
 fn main() {
     let bad = BTreeMap::from([(vec![0u8], 1u8)]);
     assert!(JsonEncoder::serialize(&bad).is_err());
+    let units = BTreeMap::from([(Unit, 1u8)]);
+    assert!(JsonEncoder::serialize(&units).is_err());
     let mut buffer = Vec::new();
     io::stdin().read_to_end(&mut buffer).unwrap();
     if let Ok(value) = JsonEncoder::<Record>::deserialize(&buffer) {
@@ -92,6 +107,8 @@ class LayoutTests(unittest.TestCase):
                 JSON.decode(frame)
         with self.assertRaises(ValueError):
             JsonEncoder(Swap).encode(Count(2))
+        with self.assertRaises(ValueError):
+            JsonEncoder(dict[Unit, bool]).decode(b'{"null":true}')
 
     @unittest.skipUnless(os.getenv("FREENET_TEST_RUST"), "needs Rust")
     def test_serde(self):
@@ -114,7 +131,7 @@ class LayoutTests(unittest.TestCase):
             root = Path(tmp)
             shutil.copy(Path(__file__).with_name("json_layouts.py"), root)
             guest = build(root, GUEST, "delegate")
-            self.assertEqual(process(guest, b"binary"), BLOB)
+            self.assertEqual(process(guest, b"\xff" + BLOB), BLOB)
             for frame in GOOD + BAD:
                 with self.subTest(frame=frame):
                     reply = process(guest, frame)
