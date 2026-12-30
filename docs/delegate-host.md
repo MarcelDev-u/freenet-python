@@ -251,7 +251,7 @@ from freenet.guest import DelegateDeser, DelegateError
 
 
 def process(data, params):
-    if not data:
+    if len(data) == 0:
         raise DelegateDeser("Missing profile")
     if data == b"blocked":
         raise DelegateError("Permission denied")
