@@ -64,6 +64,29 @@ class WsStreamSender:
         self.close()
 
 
+class _ChunkReader(AsyncGenerator[bytes, None]):
+    """Own the receiver even before the first read."""
+
+    def __init__(self, handle: WsStreamHandle):
+        self._parts = handle._read()
+        # A generator closed before its first read skips its finally block.
+        self._discard = finalize(self, handle._channel.close, discard=True)
+        self._discard.atexit = False
+
+    async def asend(self, value: None) -> bytes:
+        return await self._parts.asend(value)
+
+    async def athrow(self, *args) -> bytes:
+        try:
+            return await self._parts.athrow(*args)
+        finally:
+            self._discard()
+
+    async def aclose(self) -> None:
+        await self._parts.aclose()
+        self._discard()
+
+
 class WsStreamHandle:
     """Consume ordered chunks incrementally or assemble one complete reply."""
 
@@ -89,7 +112,7 @@ class WsStreamHandle:
         if self._claimed:
             raise RuntimeError("Stream already claimed")
         self._claimed = True
-        return self._read()
+        return _ChunkReader(self)
 
     def __aiter__(self) -> AsyncGenerator[bytes, None]:
         return self.into_stream()

@@ -76,7 +76,10 @@ async def read_bytes():
 
 Choose one reader per pair. Use `async for chunk in reader` to get
 each chunk in arrival order without validating the length. Close the
-reader if you stop early. A sender with a closed reader raises
+reader if you stop early. If you call `stream = reader.into_stream()`,
+use `await stream.aclose()` to discard the reply even before the first
+read. The handle cannot start a second stream. A sender with a closed
+reader raises
 `wire.StreamError` on its next write. The local queue is unbounded.
 Apply backpressure before feeding it from a network.
 
