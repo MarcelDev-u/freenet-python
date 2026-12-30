@@ -56,11 +56,12 @@ class WakeupFired:
 
 @dataclass(frozen=True, slots=True)
 class Installed:
-    pass
+    kind = "installed"
 
 
 @dataclass(frozen=True, slots=True)
 class NodeStarted:
+    kind = "node_started"
     down_since_ms: int | None = None
 
 
