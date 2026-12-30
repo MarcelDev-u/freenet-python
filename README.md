@@ -15,6 +15,9 @@ It also supports the native bincode 1 client protocol of freenet-stdlib
 | Task | Guide |
 | --- | --- |
 | Build a single Python contract or delegate | `docs/single-file.md` |
+| Bundle Python packages and loops | `docs/pocketpy.md` |
+| Use C and C++ in a Python contract | `docs/native-hooks.md` |
+| Run a three-node test | `docs/network.md` |
 | Compile a Python file with a dependency | `docs/imports.md` |
 | Use a browser with Pyodide | `docs/browser.md` |
 | Compose typed contracts | `docs/models.md` |
@@ -29,7 +32,9 @@ It also supports the native bincode 1 client protocol of freenet-stdlib
 | Handle native node errors | `docs/errors.md` |
 | Build Python or Rust contracts and delegates | `docs/wasm.md` |
 
-Both Python backends support a subset of Python and need Rust to build.
+The Python backends use Rust to build the Freenet interface.
+Use `static` for small modules, `embedded` for bounded expressions or
+`pocketpy` for loops and Python packages. Each supports a subset of Python.
 Rust is optional if you already have compiled modules.
 
 The low-level `wire.update` function now requires `code_hash`. Use
@@ -66,7 +71,16 @@ freenet-async build contract.py
 ```
 
 This creates `contract.wasm` next to the file. Use `--force` to replace
-a previous build. Use `--backend embedded` for the interpreter.
+a previous build.
+
+To let the builder choose between static compilation and PocketPy, install
+the optional build tools and use the following command. PocketPy bundles
+Python source in the module. Check the dependencies before distribution.
+
+```sh
+python -m pip install '.[wasm]'
+freenet-async build contract.py --backend auto -o example.wasm
+```
 
 ## Try a contract on a local node
 
