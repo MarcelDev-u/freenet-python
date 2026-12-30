@@ -80,7 +80,9 @@ class _ChunkReader(AsyncGenerator[bytes, None]):
         try:
             return await self._parts.athrow(*args)
         finally:
-            self._discard()
+            # A rejected throw leaves the active reader in control.
+            if getattr(self._parts, "ag_frame", None) is None:
+                self._discard()
 
     async def aclose(self) -> None:
         await self._parts.aclose()

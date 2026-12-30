@@ -91,6 +91,19 @@ class PairTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, [b"ab"])
         await stream.aclose()
 
+    async def test_invalid_throw_keeps_data(self):
+        handle, sender = ws_stream_pair(StreamHeader(1, 2, "raw"))
+        stream = handle.into_stream()
+        sender.send_chunk(b"a")
+        with self.assertRaises(TypeError):
+            await stream.athrow(5)
+        self.assertEqual(await anext(stream), b"a")
+        with self.assertRaises(TypeError):
+            await stream.athrow(5)
+        with sender:
+            sender.send_chunk(b"b")
+        self.assertEqual([x async for x in stream], [b"b"])
+
     async def test_throw_before_read(self):
         handle, sender = ws_stream_pair(StreamHeader(1, 2, "raw"))
         stream = handle.into_stream()
