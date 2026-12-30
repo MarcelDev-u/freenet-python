@@ -156,6 +156,10 @@ replies. The node still sends the remaining chunks. The session checks
 their framing and discards the data on subsequent reads. Discard any
 partial result.
 
+Close a handle as soon as you stop reading. If Python collects an
+unread handle, the session discards the reply. Collection can occur
+after the next read needs space. Use `aclosing` for prompt cleanup.
+
 The queue holds up to eight replies. A cancelled stream uses a slot
 until all its chunks arrive. Each stream has at most 256 chunks of
 up to 256 KiB. The `max_size` limit applies both to each reply and to

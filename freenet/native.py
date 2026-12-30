@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from struct import pack, unpack_from
 from typing import TypeVar
+from weakref import finalize
 
 from .transport import ClientConnection
 from .transport import State
@@ -23,7 +24,9 @@ class NativeStream:
     """Read one reply. Use a separate handle for each concurrent reader."""
 
     def __init__(self, session: NativeSession, reply: _Reply):
-        self._session = session
+        # An unread generator never enters the cleanup block in _consume.
+        self._cancel = finalize(self, session._inbox.cancel, reply)
+        self._cancel.atexit = False
         self._reply = reply
         self._parts = session._consume(reply)
         self._reader: asyncio.Task | None = None
@@ -58,7 +61,7 @@ class NativeStream:
 
     async def aclose(self) -> None:
         """Discard the rest of this reply and keep the session open."""
-        self._session._inbox.cancel(self._reply)
+        self._cancel()
         if self._reader is not None:
             self._reader.cancel()
         else:
