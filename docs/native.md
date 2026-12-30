@@ -233,3 +233,34 @@ When code is present the decoder checks its hash and instance ID.
 Without code the reported hash is metadata from the sender.
 Check a decoded client request with `isinstance(request, requests.Disconnect)`
 to distinguish a disconnect without a cause from another request.
+
+## Test a native client with a local host
+
+Use the same codec for a mock node or an inspection tool. This example
+accepts one complete GET and returns a state without code. A missing
+record returns a contract lookup failure.
+
+```python
+from freenet import bincode, requests, wire
+
+
+def handle(frame, records):
+    request = bincode.decode_request(frame)
+    if not isinstance(request, requests.Get) or request.fetch_contract:
+        raise ValueError("This example accepts state-only GET requests")
+    if request.key not in records:
+        return bincode.encode_response(wire.ContractNotFound(request.key))
+    digest, state = records[request.key]
+    reply = wire.Response("get", request.key, state, code_hash=digest)
+    return bincode.encode_response(reply)
+```
+
+For errors, send `bincode.encode_error(error)`. This includes the raw
+error details. Use a separate `wire.ReassemblyBuffer` per connection for
+large requests. Decode the assembled bytes again. A decoded request
+does not authenticate the sender.
+
+See [the loopback test](../tests/test_native_host.py) for a complete
+exchange. It sends a 600 KiB PUT, handles a timeout and reads the
+contract over the same connection. It keeps missing related states
+separate from empty states.
