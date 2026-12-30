@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from freenet import wasm
-from freenet.memory import BufferInfo, Memory, contract_input
+from freenet.memory import BufferInfo, InsufficientMemory, Memory
+from freenet.memory import contract_input
 
 
 class MemoryTests(unittest.TestCase):
@@ -30,6 +31,25 @@ class MemoryTests(unittest.TestCase):
         self.buf.write(b"abc")
         self.buf.read(1)
         self.assertEqual(self.mem.read(48, 8), pack("<II", 1, 3))
+
+    def test_insufficient(self):
+        for written in range(17):
+            self.buf.reset()
+            self.buf.write(bytes(written))
+            self.buf.read(written // 2)
+            before = bytes(self.data)
+            for size in range(17 - written, 19):
+                with self.assertRaises(InsufficientMemory) as caught:
+                    self.buf.write(bytes(size))
+                error = caught.exception
+                self.assertIsInstance(error, ValueError)
+                self.assertEqual(error.req, size)
+                self.assertEqual(error.free,
+                                 16 if size > 16 else 16 - written)
+                self.assertEqual(self.data, before)
+        with self.assertRaises(BufferError):
+            self.buf.write_some(b"x")
+        self.buf.write(b"")
 
     def test_positions(self):
         self.buf.write(b"abc")

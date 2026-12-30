@@ -69,6 +69,19 @@ class Memory:
         return kind, self.read(start, size)
 
 
+class InsufficientMemory(ValueError):
+    """A complete write cannot fit in the guest buffer."""
+
+    def __init__(self, req: int, free: int):
+        super().__init__(req, free)
+        self.req = req
+        self.free = free
+
+    def __str__(self) -> str:
+        return (f"insufficient memory, needed {self.req} bytes "
+                f"but had {self.free} bytes")
+
+
 class Buffer:
     """Read or append bytes through a guest BufferBuilder."""
 
@@ -132,10 +145,15 @@ class Buffer:
         with self._memory._bytes() as mem:
             info, _, writer = self._layout(mem)
             n = len(data)
+            free = info.capacity - info.written
             if partial and n:
-                n = min(n, info.capacity - info.written)
+                n = min(n, free)
                 if not n:
                     raise BufferError("Buffer full")
+            elif n > free:
+                # Rust checks the whole allocation before the write cursor.
+                limit = info.capacity if n > info.capacity else free
+                raise InsufficientMemory(n, limit)
             area = _span(info.capacity, info.written, n)
             mem[info.start + area.start:info.start + area.stop] = data[:n]
             _CURSOR.pack_into(mem, writer, area.stop)
