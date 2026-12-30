@@ -65,10 +65,25 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(node._sockets)
         self.assertEqual(requests, [pack("<II", 1, 2) + KEY + bytes(3)] * 2)
 
+    async def test_reverse_header(self):
+        meta = pack("<IIIQI", 0, 5, 1, len(BODY), 0) + KEY + bytes(33)
+        first = chunk(0, BODY[:4])
+        middle = chunk(1, BODY[4:40])
+        last = chunk(2, BODY[40:])
+        frames = [meta, last, middle, first]
+        parts = payloads(AsyncMock(side_effect=frames), 100, KEY)
+        self.assertEqual(b"".join([x async for x in parts]), BODY)
+        for bad in ([last, last], [last, middle, chunk(0, b"abcd")],
+                    [last, middle, chunk(0, b"abc")]):
+            receive = AsyncMock(side_effect=[meta] + bad)
+            with self.assertRaises(ProtocolError):
+                async for _ in payloads(receive, 100, KEY):
+                    pass
+
     async def test_invalid(self):
         first = chunk(0, b"one")
         for frames in ([HEADER, HEADER], [first, first], [HEADER, BODY],
-                       [chunk(1, BODY)], [first[:-1]], [chunk(0, BODY * 2)]):
+                       [chunk(3, BODY)], [first[:-1]], [chunk(0, BODY * 2)]):
             with self.assertRaises(ProtocolError):
                 async for _ in payloads(AsyncMock(side_effect=frames), 100):
                     pass
