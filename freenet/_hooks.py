@@ -1,20 +1,115 @@
 """Rust entry points for the Python authoring backends."""
 
+REQUIRED = {
+    "validate": ("state",),
+    "update": ("state", "data", "delta"),
+    "summarize": ("state",),
+    "get_delta": ("state", "summary"),
+}
+RELATED = {
+    "related_keys": ("state",),
+    "validate_related": ("state", "key", "data"),
+    "update_related": ("state", "key", "data", "delta"),
+}
+SIGNATURES = {
+    "contract": {**REQUIRED, **RELATED},
+    "delegate": {"process": ("message",)},
+}
+PREDICATES = {"validate", "validate_related"}
+
+
+def contract(hooks) -> str:
+    """Supply defaults only for the hooks the author omitted."""
+    wrapper = CONTRACT
+    if "related_keys" not in hooks:
+        wrapper += """
+fn related_keys(_: &[u8], _: &[u8]) -> Option<Vec<u8>> {
+    Some(Vec::new())
+}
+"""
+    if "validate_related" not in hooks:
+        wrapper += """
+fn validate_related(
+    _: &[u8], _: &[u8], _: &[u8], _: &[u8]
+) -> Option<bool> { Some(true) }
+"""
+    if "update_related" not in hooks:
+        wrapper += """
+fn update_related(
+    _: &[u8], _: &[u8], _: &[u8], _: bool, _: &[u8]
+) -> Option<Vec<u8>> { None }
+"""
+    for name in ("related_keys", "validate_related"):
+        flag = "true" if name in hooks else "false"
+        wrapper += f"const HAS_{name.upper()}: bool = {flag};\n"
+    return wrapper
+
+
 CONTRACT = """use freenet_stdlib::prelude::*;
 
 struct PythonContract;
+
+fn dependencies(
+    state: &[u8], params: &[u8],
+) -> Option<std::collections::BTreeSet<[u8; 32]>> {
+    let ids = related_keys(state, params)?;
+    let (keys, tail) = ids.as_chunks::<32>();
+    if !tail.is_empty() { return None; }
+    Some(keys.iter().copied().collect())
+}
+
+fn apply_related(
+    current: &[u8], key: ContractInstanceId, data: &[u8],
+    delta: bool, params: &[u8],
+) -> Option<Vec<u8>> {
+    if HAS_RELATED_KEYS {
+        let ids = related_keys(current, params)?;
+        let (keys, tail) = ids.as_chunks::<32>();
+        if !tail.is_empty() || !keys.contains(&*key) { return None; }
+    }
+    if !delta && !validate_related(current, key.as_bytes(), data, params)? {
+        return None;
+    }
+    update_related(current, key.as_bytes(), data, delta, params)
+}
 
 #[contract]
 impl ContractInterface for PythonContract {
     fn validate_state(
         parameters: Parameters<'static>, state: State<'static>,
-        _: RelatedContracts<'static>,
+        related: RelatedContracts<'static>,
     ) -> Result<ValidateResult, ContractError> {
-        Ok(if validate(&state, parameters.as_ref()) == Some(true) {
-            ValidateResult::Valid
+        let params = parameters.as_ref();
+        if validate(&state, params) != Some(true) {
+            return Ok(ValidateResult::Invalid);
+        }
+        if !HAS_RELATED_KEYS && !HAS_VALIDATE_RELATED {
+            return Ok(ValidateResult::Valid);
+        }
+        let Some(mut missing) = dependencies(&state, params) else {
+            return Ok(ValidateResult::Invalid);
+        };
+        for (key, value) in related.states() {
+            if HAS_RELATED_KEYS && !missing.contains(&**key) {
+                continue;
+            }
+            if let Some(data) = value {
+                if validate_related(&state, key.as_bytes(), data, params)
+                    != Some(true)
+                {
+                    return Ok(ValidateResult::Invalid);
+                }
+                missing.remove(&**key);
+            } else {
+                missing.insert(**key);
+            }
+        }
+        if missing.is_empty() {
+            Ok(ValidateResult::Valid)
         } else {
-            ValidateResult::Invalid
-        })
+            let ids = missing.into_iter().map(ContractInstanceId::new);
+            Ok(ValidateResult::RequestRelated(ids.collect()))
+        }
     }
 
     fn update_state(
@@ -36,6 +131,15 @@ impl ContractInterface for PythonContract {
                 | UpdateData::StateAndDelta { state: data, .. }
                     if validate(&data, params) == Some(true) => {
                     update(&current, &data, false, params)
+                }
+                UpdateData::RelatedState { related_to, state }
+                | UpdateData::RelatedStateAndDelta {
+                    related_to, state, ..
+                } => {
+                    apply_related(&current, related_to, &state, false, params)
+                }
+                UpdateData::RelatedDelta { related_to, delta } => {
+                    apply_related(&current, related_to, &delta, true, params)
                 }
                 _ => None,
             }.ok_or(ContractError::InvalidUpdate)?;
