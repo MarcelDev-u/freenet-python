@@ -357,6 +357,13 @@ def chunk_response(data: bytes, stream_id: int, *,
     return _chunks(data, stream_id, native, True)
 
 
+def _native_frames(data: bytes, stream_id: int) -> Iterator[bytes]:
+    if len(data) <= CHUNK_THRESHOLD:
+        yield data
+        return
+    yield from chunk_request(data, stream_id, native=True)
+
+
 def frames(payload: bytes) -> Iterator[bytes]:
     """Split a large request into stream chunks."""
     if len(payload) <= CHUNK_THRESHOLD:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from struct import pack, unpack_from
 from typing import TypeVar
@@ -14,16 +14,9 @@ from .transport import State
 from .node import Node
 from .streaming import StreamHeader, _Full, _Inbox, _Reply
 from .transport import DEFAULT_URL, TransportError, _network, deadline
-from .wire import CHUNK_THRESHOLD, ProtocolError, chunk_request
+from .wire import CHUNK_THRESHOLD, ProtocolError, _native_frames as _frames
 
 T = TypeVar("T")
-
-
-def _frames(data: bytes, stream_id: int) -> Iterator[bytes]:
-    if len(data) <= CHUNK_THRESHOLD:
-        yield data
-        return
-    yield from chunk_request(data, stream_id, native=True)
 
 
 class NativeStream:

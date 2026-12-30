@@ -12,8 +12,8 @@ from .reports import (NeighborHostingInfo, NetworkDebug,
                       NodeDiagnosticsResponse, Peer)
 from .streaming import payloads
 from .transport import DEFAULT_URL, Transport, _network, deadline
-from .wire import (ContractKey, ContractNotFound, ProtocolError, decode_key,
-                   encode_key)
+from .wire import (ContractKey, ContractNotFound, ProtocolError,
+                   _native_frames, decode_key, encode_key)
 
 
 @dataclass(frozen=True)
@@ -188,7 +188,9 @@ class Node(Transport):
             ws = await self._open()
             try:
                 with _network():
-                    await ws.send(pack("<II", 4, tag) + data)
+                    # Each query has its own connection and one stream ID.
+                    for frame in _native_frames(pack("<II", 4, tag) + data, 0):
+                        await ws.send(frame)
                     data = bytearray()
                     async for part in payloads(ws.recv, self._max_size):
                         data.extend(part)
