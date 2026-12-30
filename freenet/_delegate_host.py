@@ -158,11 +158,17 @@ class _Program:
         return "vec![" + ", ".join(pairs) + "]"
 
     def action(self, node: ast.Call, attr: ast.Attribute) -> str:
-        if (not isinstance(attr.value, ast.Name)
-                or attr.value.id != self.host or node.keywords):
-            _fail(node, "Use a delegate method with positional arguments")
+        if not isinstance(attr.value, ast.Name) or attr.value.id != self.host:
+            _fail(node, "Use a delegate method")
+        inputs = node.args
+        if node.keywords:
+            if (attr.attr != "reply" or len(inputs) != 1
+                    or len(node.keywords) != 1
+                    or node.keywords[0].arg != "context"):
+                _fail(node, "Use positional arguments or reply context=")
+            inputs = [*inputs, node.keywords[0].value]
         args = []
-        for i, arg in enumerate(node.args):
+        for i, arg in enumerate(inputs):
             if attr.attr == "put_contract" and i == 3:
                 args.append(self.related(arg))
                 continue
@@ -185,6 +191,8 @@ class _Program:
             choices = ", ".join(f"ClientResponse::new(({x}).to_vec())"
                                 for x in args[2:])
             message = f"ask({args[0]}, {args[1]}, vec![{choices}])?"
+        elif attr.attr == "reply" and len(args) == 2:
+            message = f"reply({args[0]}, {args[1]})?"
         else:
             count, template = events.ACTIONS[attr.attr]
             if len(args) != count:

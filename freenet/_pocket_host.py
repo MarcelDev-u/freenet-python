@@ -188,6 +188,13 @@ def _methods(callbacks: bool) -> tuple[str, str]:
         guest += _ACTIONS
         arms.append(_SPECIAL)
         for name in sorted(events.METHODS - {"put_contract", "ask"}):
+            if name == "reply":
+                guest += ("    def reply(self, data, context=None):\n"
+                          "        if context is None: context = b''\n"
+                          "        self.call(0, b'reply', data, context)\n")
+                arms.append('[b"reply", data, context] => '
+                            'output.push(reply(data, context)?.into()),')
+                continue
             guest += (f"    def {name}(self, *args):\n"
                       f"        self.call(0, b'{name}', *args)\n")
             if name in actions:
