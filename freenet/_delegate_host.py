@@ -39,8 +39,11 @@ _CALLS = {
                      "ctx.list_secrets({0}).iter().map(Vec::as_slice))"),
     "get_contract_state": ("bytes", 1, "ctx.get_contract_state("
                            "({0}).try_into().ok()?)"),
-    "create_delegate": ("bytes", 4, "{{ let (id, hash) = " + _CREATE +
-                        ".ok()?; [id, hash].concat() }}"),
+    "create_delegate": ("bytes", 4, "match " + _CREATE + " {{ "
+                        "Ok((id, hash)) => [id, hash].concat(), "
+                        "Err(code) => return delegate_reject("
+                        "DelegateError::Other(format!("
+                        '"create_delegate failed ({{code}})"))), }}'),
     "try_create_delegate": ("creation", 4, "match " + _CREATE + " {{ "
                             "Ok((id, hash)) => (0i64, [id, hash].concat()), "
                             "Err(code) => (i64::from(code), Vec::new()), }}"),

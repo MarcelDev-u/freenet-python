@@ -17,6 +17,8 @@ from freenet.guest import (SUCCESS, ERR_DEPTH_EXCEEDED, ERR_CREATIONS_EXCEEDED,
 
 
 def process(data, params, ctx):
+    if data == b"legacy":
+        return ctx.create_delegate(data, params, CIPHER, NONCE)
     code, key = ctx.try_create_delegate(data, params, CIPHER, NONCE)
     if code == SUCCESS:
         return key
@@ -48,6 +50,10 @@ impl DelegateInterface for Child {
                                          &[0; 32], &[0; 24]);
         let payload = match result {
             Ok((key, hash)) => [key, hash].concat(),
+            Err(code) if msg.payload == b"legacy" => {
+                return Err(DelegateError::Other(
+                    format!("create_delegate failed ({code})")));
+            }
             Err(ERR_DEPTH_EXCEEDED) => b"depth".to_vec(),
             Err(ERR_CREATIONS_EXCEEDED) => b"limit".to_vec(),
             Err(ERR_INVALID_WASM) => b"module".to_vec(),
@@ -61,6 +67,12 @@ impl DelegateInterface for Child {
 
 
 class CreationTests(unittest.TestCase):
+    def test_mixed_imports(self):
+        source = SOURCE.replace("SUCCESS,", "DelegateError, SUCCESS,")
+        source = source.replace('return b"depth" + key',
+                                'raise DelegateError("too deep")')
+        self.assertIn("delegate_reject", static.translate(source, "delegate"))
+
     def test_assignment(self):
         for backend in (static, embedded):
             with TemporaryDirectory() as tmp:
@@ -73,10 +85,10 @@ class CreationTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY") == "1"
                          and shutil.which("node"), "needs Zig and Node.js")
     def test_results(self):
-        def run(module, status):
+        def run(module, status, message=b"child"):
             return subprocess.check_output(
                 ["node", "-e", RUN, str(module), "", str(status)],
-                input=bincode._inbound(b"child"))
+                input=bincode._inbound(message))
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -87,6 +99,8 @@ class CreationTests(unittest.TestCase):
             cases = (0, -20, -21, -23, -24, -98)
             expected = {n: run(module, n) for n in cases}
             self.assertEqual(len(set(expected.values())), len(expected))
+            errors = {n: run(module, n, b"legacy") for n in (-20, -23)}
+            self.assertNotEqual(errors[-20], errors[-23])
             for mode in ("static", "embedded", "pocketpy"):
                 project = wasm.create(root / mode, "delegate",
                                       backend=mode, source=SOURCE)
@@ -94,3 +108,5 @@ class CreationTests(unittest.TestCase):
                 for status, reply in expected.items():
                     with self.subTest(mode=mode, status=status):
                         self.assertEqual(run(module, status), reply)
+                for status, reply in errors.items():
+                    self.assertEqual(run(module, status, b"legacy"), reply)
