@@ -11,6 +11,7 @@ import unittest
 from freenet import bincode, delegate_abi as abi, wire
 from freenet.requests import StreamChunk
 from freenet.streaming import StreamHeader
+from tests.random_host import pairs
 from tests.test_bincode import APP, FRAMES, ID, KEY, load
 from tests.test_responses import frames
 from tests.test_rust_compat import CRATE
@@ -149,6 +150,7 @@ class NativeResponseTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("FREENET_TEST_RUST"), "needs Rust")
     def test_rust(self):
         values = [value for value, _ in fixtures()] + list(additional())
+        values.extend(reply for _, reply in pairs())
         data = bytearray()
         for value in values:
             encoded = bincode.encode_response(value)

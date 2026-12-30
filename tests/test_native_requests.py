@@ -11,6 +11,7 @@ import unittest
 
 from freenet import Diagnostics, ProtocolError, bincode, delegate_abi as abi
 from freenet import requests as req, wire
+from tests.random_host import pairs
 from tests.test_bincode import APP, ANSWER, CODE, FRAMES, ID, KEY, PARAMS
 from tests.test_requests import cases
 from tests.test_rust_compat import CRATE
@@ -114,6 +115,13 @@ class NativeRequestTests(unittest.TestCase):
                 self.assertNotIn("cipher", repr(value))
                 self.assertNotIn("nonce", repr(value))
 
+    def test_random_pairs(self):
+        for request, reply in pairs():
+            frame = bincode.encode_request(request)
+            self.assertEqual(bincode.decode_request(frame), request)
+            result = bincode.encode_response(reply)
+            self.assertEqual(bincode.decode(result), reply)
+
     def test_registration(self):
         cipher, nonce = bytes(range(32)), bytes(range(24))
         for bad in (req.RegisterDelegate(CODE, PARAMS, cipher[:-1], nonce),
@@ -172,7 +180,12 @@ class NativeRequestTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("FREENET_TEST_RUST"), "needs Rust")
     def test_rust(self):
-        frames, expected = zip(*variants())
+        cases = list(variants())
+        for request, _ in pairs():
+            frame = bincode.put(request.code, request.state,
+                                request.parameters, related=request.related)
+            cases.append((frame, request))
+        frames, expected = zip(*cases)
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "Cargo.toml").write_text(CRATE.replace(
