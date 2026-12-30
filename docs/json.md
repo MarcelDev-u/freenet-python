@@ -2,6 +2,7 @@
 
 Use `JsonEncoder` to check a record on the desktop and in PocketPy.
 Use `JSON` for a desktop application that reads untyped JSON values.
+Set up the [PocketPy build tools](pocketpy.md) before you compile a guest.
 
 Save the following schema in `reading.py`.
 
