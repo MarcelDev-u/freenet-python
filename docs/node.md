@@ -1,8 +1,14 @@
 # Inspect a node
 
-Use the native WebSocket interface for diagnostics. Node uses the
-bincode 1 layout of freenet-stdlib 0.12.4. Use the same endpoint URL as
-for Client. Node selects native encoding. Use a node that you control.
+Use a node that you control. Freenet Core uses WebSocket port 7509 by
+default in both local and network modes. `Client()`, `Node()` and
+`NativeSession()` connect to `ws://127.0.0.1:7509/v1/contract/command`.
+`Client` selects FlatBuffers. `Node` and `NativeSession` select the native
+bincode 1 format of freenet-stdlib 0.12.4.
+
+If you set a different port with `--ws-api-port` or in the node
+configuration, pass the URL to each client. For example, use
+`Node("ws://127.0.0.1:7510/v1/contract/command")` for port 7510.
 
 ```python
 from freenet.node import Diagnostics, Node
@@ -21,6 +27,14 @@ Use Client for contract operations.
 Reports can contain private peer information. The local-only mode of
 Freenet 1.0.1 can reject queries with `QueryError`. The numeric error
 code is in `.tag`. A different protocol version can cause ProtocolError.
+
+## Read a neighbor hosting report
+
+Unpatched Freenet Core 1.0.1 in network mode accepts the
+`neighbor_hosting()` query but sends no reply. The call raises
+`asyncio.TimeoutError` when the timeout expires. Use `Node(timeout=5)`
+to limit the wait to five seconds. A timeout does not indicate an empty
+report. Other queries such as `connected_peers()` can still succeed.
 
 ## Use typed fields
 

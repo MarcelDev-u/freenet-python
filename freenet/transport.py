@@ -20,7 +20,7 @@ else:
 
 
 DEFAULT_URL = (
-    "ws://127.0.0.1:50509/v1/contract/command?encodingProtocol=flatbuffers"
+    "ws://127.0.0.1:7509/v1/contract/command?encodingProtocol=flatbuffers"
 )
 _T = TypeVar("_T", bound="Transport")
 
