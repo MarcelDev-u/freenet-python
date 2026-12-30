@@ -67,8 +67,30 @@ update to the main state. If `event.delta` is true, `event.data` holds
 only a delta. Otherwise it holds a state and `event.extra_delta` holds
 the optional delta. Check for `None` because a delta can be empty.
 
-The typed `item.watch()` stream raises `DeltaError` on a related update.
-It cannot use the dependency data as the main state.
+Use `item.watch(include_related=True)` to read dependency updates and
+decoded main states in the same loop. A dependency can have a different
+codec. The SDK keeps its bytes separate from the main state and reducer.
+
+```python
+from contextlib import aclosing
+from freenet import RelatedUpdate, encode_key
+
+
+async def follow(item):
+    async with aclosing(item.watch(include_related=True)) as events:
+        async for event in events:
+            if isinstance(event, RelatedUpdate):
+                print(encode_key(event.related_to), event.state, event.delta)
+            else:
+                print("Main state", event)
+```
+
+A `RelatedUpdate` includes the raw instance ID and both payload fields.
+An absent field is `None`. An empty field is `b""`. This option exposes
+notifications that Core sends on the main subscription. It does not open
+a separate subscription to each dependency. For main-state deltas, supply
+the usual `initial` and `reduce` arguments. By default, `item.watch()`
+still raises `DeltaError` on a related update.
 
 ## Write related hooks in Python
 

@@ -6,8 +6,8 @@ import json
 from contextlib import aclosing
 from dataclasses import dataclass
 from functools import cached_property
-from typing import (Any, AsyncGenerator, Callable, Generic, Protocol, TypeVar,
-                    overload)
+from typing import (Any, AsyncGenerator, Callable, Generic, Literal, Protocol,
+                    TypeVar, overload)
 
 from . import wire
 from .subscriptions import Subscriptions
@@ -55,6 +55,15 @@ def _raw(data: bytes) -> bytes:
 RAW = Codec[bytes](_raw, _raw)
 TEXT = Codec[str](str.encode, bytes.decode)
 JSON = Codec[Any](_encode_json, _decode_json)
+
+
+@dataclass(frozen=True)
+class RelatedUpdate:
+    """Raw dependency data. An absent field is None."""
+
+    related_to: bytes
+    state: bytes | None
+    delta: bytes | None
 
 
 class DeltaError(ValueError):
@@ -222,14 +231,34 @@ class Contract(Generic[T]):
         """Submit a delta in the format that the contract requires."""
         return await self.client.update(self.key, data, delta=True)
 
+    @overload
+    def watch(
+        self, *,
+        summary: bytes = b"",
+        initial: T | _Unset = _UNSET,
+        reduce: Callable[[T, bytes], T] | None = None,
+        include_related: Literal[False] = False,
+    ) -> AsyncGenerator[T, None]: ...
+
+    @overload
+    def watch(
+        self, *,
+        summary: bytes = b"",
+        initial: T | _Unset = _UNSET,
+        reduce: Callable[[T, bytes], T] | None = None,
+        include_related: bool,
+    ) -> AsyncGenerator[T | RelatedUpdate, None]: ...
+
     async def watch(
         self, *,
         summary: bytes = b"",
         initial: T | _Unset = _UNSET,
         reduce: Callable[[T, bytes], T] | None = None,
-    ) -> AsyncGenerator[T, None]:
+        include_related: bool = False,
+    ) -> AsyncGenerator[T | RelatedUpdate, None]:
         """Yield each new state. This operation does not fetch a snapshot.
 
+        Set include_related to receive raw dependency updates.
         Supply the base state that matches the summary for an initial delta.
         Use contextlib.aclosing if you stop the loop early.
         """
@@ -240,7 +269,15 @@ class Contract(Generic[T]):
                 if event.kind == "subscribe":
                     continue
                 if event.related_to is not None:
-                    raise DeltaError("Use Client.subscribe for related data.")
+                    if not include_related:
+                        raise DeltaError("Set include_related=True to receive "
+                                         "related updates.")
+                    yield RelatedUpdate(
+                        event.related_to,
+                        None if event.delta else event.data,
+                        event.data if event.delta else event.extra_delta,
+                    )
+                    continue
                 if event.delta:
                     if reduce is None or isinstance(state, _Unset):
                         raise DeltaError("A delta needs a base and a reducer.")
