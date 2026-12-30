@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from freenet import BincodeEncoder, JsonEncoder
-from freenet.serde import I16, I128, Option, Some, U8
+from freenet.serde import F64, I16, I128, Option, Some, U8
 from tests.test_guest_serde import build, process
 from tests.test_serde import CRATE
 
@@ -21,6 +21,13 @@ class Record:
 
 DUPLICATES = (2).to_bytes(8, "little") + bytes([4, 1, 4, 9])
 CASES = [
+    (b'\x0b{"\\u0078":{"1":7}}', b'{"x":{"1":7}}'),
+    (b'\x0b{"x":{"\\u0031":7}}', b"reject"),
+    (b'\x0b{"x":{"1":7}, "y": { "2":3}}', b'{"x":{"1":7},"y":{"2":3}}'),
+    (b'\x02{"value":1,"extra":01e400}', b"reject"),
+    (b'\x02{"value":1,"extra":1.e400}', b"reject"),
+    (b'\x02{"value":1,"extra":-0.8E+400}', b'{"value":1}'),
+    (b'\x0c1e400', b"reject"),
     (b'\x08{"-0":7}', b'{"0":7}'),
     (b'\x08{"-0":7,"0":2}', b'{"0":2}'),
     (b'\x09{"-0":7}', b"reject"),
@@ -50,7 +57,7 @@ CASES = [
 GUEST = """
 from dataclasses import dataclass
 from freenet import BincodeEncoder, JsonEncoder
-from freenet.serde import I16, I128, Option, Some, U8
+from freenet.serde import F64, I16, I128, Option, Some, U8
 
 @dataclass
 class Record:
@@ -68,6 +75,8 @@ codecs = [
     JsonEncoder(dict[I128, U8], compatibility="rust"),
     JsonEncoder(dict[I16, U8], compatibility="rust"),
     JsonEncoder(dict[bool, U8], compatibility="rust"),
+    JsonEncoder(dict[str, dict[I16, U8]], compatibility="rust"),
+    JsonEncoder(F64, compatibility="rust"),
 ]
 
 def process(data):
@@ -115,6 +124,8 @@ fn main() {
             8 => json::<Map<i128, u8>>(data),
             9 => json::<Map<i16, u8>>(data),
             10 => json::<Map<bool, u8>>(data),
+            11 => json::<Map<String, Map<i16, u8>>>(data),
+            12 => json::<f64>(data),
             _ => unreachable!(),
         };
         replies.push(result);
@@ -149,6 +160,8 @@ class CompatibilityTests(unittest.TestCase):
             JsonEncoder(dict[I128, U8], compatibility="rust"),
             JsonEncoder(dict[I16, U8], compatibility="rust"),
             JsonEncoder(dict[bool, U8], compatibility="rust"),
+            JsonEncoder(dict[str, dict[I16, U8]], compatibility="rust"),
+            JsonEncoder(F64, compatibility="rust"),
         ]
         for frame, expected in CASES:
             codec = codecs[frame[0]]
@@ -162,6 +175,14 @@ class CompatibilityTests(unittest.TestCase):
                 else:
                     value = codec.decode(frame[1:])
                     self.assertEqual(codec.encode(value), expected)
+
+    def test_strict_keys_and_overflow(self):
+        codec = JsonEncoder(dict[I128, U8])
+        self.assertEqual(codec.decode(b'{"\\u0031":7}'), {1: 7})
+        with self.assertRaises(ValueError):
+            codec.decode(b'{"-0":7}')
+        with self.assertRaises(ValueError):
+            JsonEncoder(Record).decode(b'{"value":1,"extra":1e400}')
 
     def test_strict_and_invalid(self):
         with self.assertRaises(ValueError):

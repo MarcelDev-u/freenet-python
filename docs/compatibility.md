@@ -10,7 +10,10 @@ desktop Python and PocketPy. It does not relax native frame validation.
 | Repeated bincode or JSON map key | Reject | Check each value and keep the last |
 | Repeated declared JSON record field | Reject | Reject |
 | Repeated unknown JSON record field | Reject | Ignore |
-| JSON integer token `-0` for `I128` | Reject | Read zero |
+| JSON `-0` as an `I128` value or map key | Reject | Read zero |
+| Escapes in integer or Boolean keys, such as `"\u0031"` | Decode, then check the key | Reject |
+| Valid number outside the float range in an unknown field | Reject | Ignore |
+| Number outside the range of a declared numeric field | Reject | Reject |
 | JSON `-0.0` for an integer | Reject | Reject |
 | Encode a present unit value as JSON | Reject | Write `null` |
 

@@ -202,7 +202,14 @@ assert choice.decode(b"null") is None
 All map entries count toward the item limit. The decoder checks each
 value and keeps the last value for a repeated key. Duplicate record
 fields still cause an error if the schema declares them. In Rust mode,
-the decoder ignores repeated unknown record fields. It reads the token
-`-0` as zero for `I128`. The token `-0.0` is invalid for all integer fields.
-JSON cannot distinguish `Some(None)` from
-`None` on input. Use bincode if you must keep that distinction.
+the decoder ignores repeated unknown record fields. It also skips valid
+numbers such as `1e400` in unknown fields. Invalid JSON syntax still
+causes an error. Declared numeric fields retain their range checks.
+
+Rust mode reads `-0` as zero for `I128` values and map keys. The token
+`-0.0` is invalid for all integer fields. Write integer and Boolean
+map keys without escapes. For example, use `"1"` instead of `"\u0031"`.
+String keys and record field names can still use escapes.
+
+JSON cannot distinguish `Some(None)` from `None` on input.
+Use bincode if you must keep that distinction.

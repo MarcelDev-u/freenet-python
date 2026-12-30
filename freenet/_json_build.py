@@ -3,6 +3,30 @@
 CHECK = """
 extern "C" { fn sdk_json_out(ptr: *const u8, size: usize); }
 
+// Check JSON number syntax when the value exceeds the f64 range.
+fn number_syntax(mut rest: &[u8]) -> Option<Vec<u8>> {
+    fn digits(input: &[u8]) -> Option<&[u8]> {
+        let n = input.iter().take_while(|b| b.is_ascii_digit()).count();
+        (n > 0).then_some(&input[n..])
+    }
+
+    rest = rest.strip_prefix(b"-").unwrap_or(rest);
+    rest = match rest.strip_prefix(b"0") {
+        Some(tail) => tail,
+        None => digits(rest)?,
+    };
+    if let Some(tail) = rest.strip_prefix(b".") {
+        rest = digits(tail)?;
+    }
+    if let [b'e' | b'E', tail @ ..] = rest {
+        rest = digits(match tail {
+            [b'+' | b'-', unsigned @ ..] => unsigned,
+            _ => tail,
+        })?;
+    }
+    rest.is_empty().then(Vec::new)
+}
+
 fn json_atom(input: &[u8], op: i64) -> Option<Vec<u8>> {
     use freenet_stdlib::prelude::serde_json::{from_slice, to_vec};
     match op {
@@ -16,6 +40,7 @@ fn json_atom(input: &[u8], op: i64) -> Option<Vec<u8>> {
             if !x.is_finite() { return None; }
             to_vec(&x).ok()
         }
+        6 => number_syntax(input),
         _ => None,
     }
 }

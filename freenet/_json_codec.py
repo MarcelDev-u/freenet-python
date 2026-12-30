@@ -30,16 +30,17 @@ class NegativeZero:
     """Keep the integer token -0 distinct from -0.0 until the type is known."""
 
 
-class _RepeatedKeys:
-    def __init__(self, pairs):
+class _ObjectPairs:
+    def __init__(self, pairs, escaped):
+        self.escaped = escaped
         self.pairs = pairs
 
 
-def map_or_record(pairs):
+def map_or_record(pairs, escaped=False):
     # Check each value before a later key can replace it.
     result = dict(pairs)
-    if len(result) != len(pairs):
-        return _RepeatedKeys(pairs)
+    if escaped or len(result) != len(pairs):
+        return _ObjectPairs(pairs, escaped)
     return result
 
 
@@ -92,6 +93,9 @@ class Transfer:
             _check(type(value) is str)
             _check(kind == "str" or len(value) == 1)
             return value
+        if kind in ("enum", "variants") and type(value) is _ObjectPairs:
+            _check(len(value.pairs) == 1)
+            value = dict(value.pairs)
         if kind == "enum":
             for member in plan[1]:
                 if write and member is value:
@@ -137,7 +141,7 @@ class Transfer:
                     for i, entry in enumerate(fields):
                         mapped[entry[0]] = value[i]
                     value = mapped
-                if self.rust and type(value) is _RepeatedKeys:
+                if self.rust and type(value) is _ObjectPairs:
                     known = dict(fields)
                     mapped = {}
                     for name, item in value.pairs:
@@ -160,19 +164,24 @@ class Transfer:
                 return result
             return plan[3](result)
         if kind == "map":
-            if not write and self.rust and type(value) is _RepeatedKeys:
+            tag = _key_tag(plan[1])
+            if not write and self.rust and type(value) is _ObjectPairs:
+                if tag in ("int", "bool"):
+                    _check(not value.escaped)
                 entries = value.pairs
                 self.reserve(len(entries))
             else:
                 _check(type(value) is dict)
                 self.reserve(len(value))
                 entries = value.items()
-            tag = _key_tag(plan[1])
             result = {}
             for key, item in entries:
                 if not write and tag == "int":
                     _check(0 < len(key) <= 40)
-                    key = _json_int_key(key, False)
+                    if self.rust and key == "-0":
+                        key = NegativeZero
+                    else:
+                        key = _json_int_key(key, False)
                 elif not write and tag == "bool":
                     _check(key in ("true", "false"))
                     key = key == "true"

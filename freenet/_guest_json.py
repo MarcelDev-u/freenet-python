@@ -23,6 +23,7 @@ class Reader:
 
     def string(self):
         serde._check(self.peek() == 34)
+        self.escaped = False
         start = self.pos
         self.pos += 1
         while self.pos < len(self.data):
@@ -31,6 +32,7 @@ class Reader:
             if c == 34:
                 return text(atom(self.data[start:self.pos], 0))
             if c == 92:
+                self.escaped = True
                 self.pos += 1
         raise ValueError("Unclosed JSON string")
 
@@ -41,6 +43,7 @@ class Reader:
             return self.string()
         if c == 91 or c == 123:
             self.pos += 1
+            escaped = False
             result = [] if c == 91 or self.rust else {}
             if self.peek() != c + 2:
                 while True:
@@ -48,6 +51,7 @@ class Reader:
                         result.append(self.read(depth - 1))
                     else:
                         key = self.string()
+                        escaped = escaped or self.escaped
                         serde._check(self.peek() == 58)
                         self.pos += 1
                         if self.rust:
@@ -61,7 +65,7 @@ class Reader:
             serde._check(self.peek() == c + 2)
             self.pos += 1
             if c == 123 and self.rust:
-                return map_or_record(result)
+                return map_or_record(result, escaped)
             return result
         start = self.pos
         fractional = False
@@ -81,14 +85,25 @@ class Reader:
             return None
         if token == b"-0":
             return NegativeZero
-        if fractional:
-            return convert(atom(token, 4), 8)
+        if not fractional:
+            try:
+                raw = atom(token, 3 if c == 45 else 2)
+                return serde._number(raw, c == 45)
+            except ValueError:
+                # A large integer literal can still fit a float.
+                pass
         try:
-            raw = atom(token, 3 if c == 45 else 2)
-        except ValueError:
-            # A large integer literal can still fit a float.
             return convert(atom(token, 4), 8)
-        return serde._number(raw, c == 45)
+        except ValueError:
+            if not self.rust:
+                raise
+            # Ignore overflow only if the schema skips this value.
+            atom(token, 6)
+            return _Overflow
+
+
+class _Overflow:
+    pass
 
 
 def dump(value):

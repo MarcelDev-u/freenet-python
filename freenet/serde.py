@@ -394,11 +394,35 @@ def _json_float(value, size, write):
     return value
 
 
-def _token(token: str) -> Any:
+def _escaped_keys(data: bytes):
+    """Report key escapes in the order that json.loads closes objects."""
+    import re
+    stack: list[bool] = []
+    quoted = escaped = False
+    for match in re.finditer(rb'\\.|["{}:]', data):
+        token = match[0]
+        if token == b'"':
+            quoted = not quoted
+            if quoted:
+                escaped = False
+        elif quoted:
+            if token.startswith(b"\\"):
+                escaped = True
+        elif token == b"{":
+            stack.append(False)
+        elif token == b"}":
+            yield stack.pop()
+        elif token == b":" and escaped:
+            stack[-1] = True
+
+
+def _token(token: str, rust=False) -> Any:
     if token == "-0":
         from ._json_codec import NegativeZero
         return NegativeZero
     if len(token) > 40:
+        if rust:
+            return float(token)
         from .api import _finite_float
         return _finite_float(token)
     return int(token)
@@ -441,8 +465,20 @@ class JsonEncoder(Generic[T]):
         if len(data) > spec._bytes:
             raise ValueError("JSON byte limit exceeded")
         try:
-            hook = map_or_record if spec._rust else _unique
-            tree = _decode_json(data, object_pairs_hook=hook, parse_int=_token)
+            if spec._rust:
+                # The schema checks the range of each declared number.
+                flags = _escaped_keys(data) if b"\\u" in data else None
+
+                def hook(pairs):
+                    escaped = flags is not None and next(flags)
+                    return map_or_record(pairs, escaped)
+
+                tree = _decode_json(data, object_pairs_hook=hook,
+                                    parse_int=lambda s: _token(s, True),
+                                    parse_float=float)
+            else:
+                tree = _decode_json(data, object_pairs_hook=_unique,
+                                    parse_int=_token)
         except RecursionError as exc:
             raise ValueError("JSON nesting limit exceeded") from exc
         transfer = Transfer(False, spec._items, spec._rust)
