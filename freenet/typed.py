@@ -124,13 +124,19 @@ class Contract:
     def update_batch(self, state, updates, parameters=None):
         ctx = self._context(state, parameters)
         changes = self._changes(updates)
+        requests = {}
         result = {}
         for name, field in self.fields.items():
             value = field.component.merge(ctx.record[name],
                                           tuple(changes[name]), ctx)
             if isinstance(value, Requirements):
-                return value
-            result[name] = value
+                # Core can retry the batch only once. Ask for all keys now.
+                for key, subscribe in value.requests:
+                    requests[key] = subscribe or requests.get(key, False)
+            else:
+                result[name] = value
+        if requests:
+            return Requirements(list(requests.items()))
         return self.state.encode(result)
 
     def summarize(self, state, parameters=None):

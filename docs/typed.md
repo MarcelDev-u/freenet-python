@@ -63,5 +63,6 @@ Send a delta with `await item.delta(model.delta.encode({"a": 4, "b": 7}))`.
 - Use `related={key: (state_codec, delta_codec)}` on Contract to accept
   related updates. All components receive these in batch order. Check
   `change.related_to` before using the data. Unknown keys fail the update.
-- A component can return `freenet.guest.requires(key)` from merge. This
-  stops the entire update until Core supplies the requested dependency.
+- A component can return `freenet.guest.requires(key)` from merge. The
+  adapter combines all requests for one retry. If any component requests
+  a subscription for a key, the combined request keeps that subscription.

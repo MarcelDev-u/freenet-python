@@ -118,3 +118,17 @@ class TypedTests(unittest.TestCase):
         summary = app.summarize(old)
         self.assertEqual(summary, pack(b"\x02"))
         self.assertEqual(app.get_delta(new, summary), pack(b"cdef"))
+
+    def test_combine_requests(self):
+        first, second = bytes(32), bytes(range(32))
+
+        class Part:
+            def merge(self, value, changes, context):
+                if value == b"a":
+                    return requires(first)
+                return requires(second, (first, True))
+
+        part = Field(Part())
+        app = Contract({"a": part, "b": part})
+        retry = app.update_batch(pack(b"a", b"b"), [])
+        self.assertEqual(retry.requests, ((first, True), (second, False)))
