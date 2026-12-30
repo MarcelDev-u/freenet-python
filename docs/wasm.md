@@ -98,7 +98,7 @@ Use `freenet` to run the node.
 | Run loops and package imports | [pocketpy](pocketpy.md) | PocketPy and bundled source |
 | Link [C or C++](native-hooks.md) | static or embedded | Native hooks compiled to WASM |
 | Check [related states](related.md#write-related-hooks-in-python) | static, embedded or pocketpy | Contract hooks |
-| Use [delegate host calls](delegate-host.md) | static or embedded | A delegate with access to the host |
+| Use [delegate host calls](delegate-host.md) | static, embedded or pocketpy | A delegate with access to the host |
 | Compose [typed records](models.md) | static or embedded | Field merge rules |
 | Compose [custom components](components.md) | pocketpy | Nested contract hooks |
 | Use [a Rust hook](hybrid.md) | static or embedded | Compiled Rust for the selected hook |
