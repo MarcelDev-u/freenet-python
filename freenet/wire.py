@@ -53,6 +53,12 @@ class Response:
     was_subscribed: bool | None = None
     code_hash: bytes | None = None
 
+    def _matches_kind(self, expected: str) -> bool:
+        # Core can apply a repeat PUT as an update.
+        return self.kind == expected or (
+            expected == "put" and self.kind == "update"
+        )
+
 
 def decode_key(key: Key) -> bytes:
     """Accept a raw instance ID or its Base58 form."""
