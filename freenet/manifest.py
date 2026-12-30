@@ -87,14 +87,41 @@ def _bounded(data: bytes) -> bytes:
     return data
 
 
-def _object(pairs):
+class _Object(tuple):
+    """Keep JSON object entries until the root fields are known."""
+
+
+_FIELDS = ("manifest_version", "lifecycle", "capabilities", "wakeups")
+
+
+def _fields(root):
+    if isinstance(root, list) and 1 <= len(root) <= len(_FIELDS):
+        return dict(zip(_FIELDS, root))
+    if not isinstance(root, _Object):
+        raise ValueError("Expected a manifest object or field sequence")
     result = {}
-    for key, value in pairs:
-        if key in result and key in ("manifest_version", "capabilities",
-                                     "wakeups", "lifecycle"):
-            raise ValueError(f"Duplicate manifest field {key}")
-        result[key] = value
+    for key, value in root:
+        key.encode()
+        if key in _FIELDS:
+            if key in result:
+                raise ValueError(f"Duplicate manifest field {key}")
+            result[key] = value
     return result
+
+
+def _check_depth(value, depth=1):
+    if isinstance(value, (list, _Object)):
+        if depth >= 127:
+            raise ValueError("Too many nested manifest fields")
+        for item in value:
+            child = item[1] if isinstance(value, _Object) else item
+            _check_depth(child, depth + 1)
+
+
+def _integer(token):
+    if token == "-0" or len(token) > 20:
+        return float(token)
+    return int(token)
 
 
 def _invalid(token):
@@ -103,14 +130,15 @@ def _invalid(token):
 
 def _decode(data: bytes) -> DelegateManifest:
     try:
-        info = json.loads(data.decode(), object_pairs_hook=_object,
-                          parse_constant=_invalid)
-        # Reject unpaired surrogates and numbers that exceed the JSON range.
+        root = json.loads(data.decode(), object_pairs_hook=_Object,
+                          parse_constant=_invalid, parse_int=_integer)
+        info = _fields(root)
+        for value in info.values():
+            _check_depth(value)
+        # Rust skips unknown root values before it checks the lists.
         json.dumps(info, ensure_ascii=False, allow_nan=False).encode()
     except RecursionError as exc:
         raise ValueError("Too many nested manifest fields") from exc
-    if not isinstance(info, dict):
-        raise ValueError("Expected a manifest object")
     version = info.get("manifest_version")
     if type(version) is not int or not 1 <= version <= 65535:
         raise ValueError("Invalid manifest version")
@@ -120,19 +148,29 @@ def _decode(data: bytes) -> DelegateManifest:
         return values if isinstance(values, list) else []
 
     def names(field, known):
-        return tuple(v if v in known else "unknown" for v in entries(field))
+        for value in entries(field):
+            if isinstance(value, _Object):
+                obj = dict(value)
+                if len(obj) == 1 and next(iter(obj.values())) is None:
+                    value = next(iter(obj))
+            yield value if value in known else "unknown"
 
     schedules = []
     for item in entries("wakeups"):
-        if isinstance(item, dict):
-            tag = item.get("tag")
-            secs = item.get("every_secs")
-            if (isinstance(tag, str) and type(secs) is int
-                    and 0 <= secs < 2 ** 64):
-                schedules.append((tag, secs))
+        if isinstance(item, _Object):
+            schedule = dict(item)
+            tag = schedule.get("tag")
+            secs = schedule.get("every_secs")
+        elif isinstance(item, list) and len(item) == 2:
+            tag, secs = item
+        else:
+            continue
+        if (isinstance(tag, str) and type(secs) is int
+                and 0 <= secs < 2 ** 64):
+            schedules.append((tag, secs))
     return DelegateManifest(
-        version, names("lifecycle", ("installed", "node_started")),
-        names("capabilities", ("background",)), tuple(schedules))
+        version, tuple(names("lifecycle", ("installed", "node_started"))),
+        tuple(names("capabilities", ("background",))), tuple(schedules))
 
 
 def _size(code: bytes, pos: int, end: int) -> tuple[int, int]:
