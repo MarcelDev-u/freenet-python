@@ -2,12 +2,13 @@
 
 from dataclasses import dataclass, field
 import os
+from struct import pack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from freenet import BincodeEncoder, JsonEncoder
-from freenet.serde import F32, U8, positional
+from freenet.serde import F32, F64, U8, positional
 from tests.test_guest_serde import build, process
 
 
@@ -32,6 +33,10 @@ codec = BincodeEncoder(dict[F32, U8])
 def process(data):
     other = 1.00000001 if data else 2.0
     try:
+        if data == b"zero":
+            return codec.encode({1e-49: 2, -1e-49: 3})
+        if data[0:1] == b"r":
+            return codec.encode(codec.decode(data[1:]))
         return codec.encode({1.0: 2, other: 3})
     except ValueError:
         return b"rejected"
@@ -53,6 +58,33 @@ class MapCollisionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             codec.decode(b'{"1":2,"2":3}')
 
+    def test_signed_zero(self):
+        for schema, values in [
+            (F32, {1e-49: 2, -1e-49: 3}),
+            (tuple[F32, U8], {(1e-49, 1): 2, (-1e-49, 1): 3}),
+        ]:
+            with self.assertRaises(ValueError):
+                BincodeEncoder(dict[schema, U8]).encode(values)
+        codec = BincodeEncoder(dict[F32, U8])
+        self.assertEqual(codec.encode({-0.0: 2}), pack("<QfB", 1, -0.0, 2))
+
+    def test_duplicate_wire_keys(self):
+        for cls, schema, raw in [
+            (BincodeEncoder, Identity, pack("<QBBBB", 2, 1, 2, 1, 3)),
+            (JsonEncoder, Identity, b'{"1":2,"1":3}'),
+            (BincodeEncoder, F32, pack("<QfBfB", 2, 0.0, 2, -0.0, 3)),
+            (BincodeEncoder, F64, pack("<QdBdB", 2, 0.0, 2, -0.0, 3)),
+            (BincodeEncoder, F32, pack("<QIBIB", 2, 0x7fc00000, 2,
+                                       0x7fc00000, 3)),
+        ]:
+            with self.subTest(cls=cls, schema=schema, raw=raw):
+                with self.assertRaises(ValueError):
+                    cls(dict[schema, U8]).decode(raw)
+                codec = cls(dict[schema, U8], compatibility="rust")
+                result = codec.decode(raw)
+                self.assertEqual(list(result.values()), [3])
+                codec.encode(result)
+
     def test_float_keys(self):
         codec = BincodeEncoder(dict[F32, U8])
         with self.assertRaises(ValueError):
@@ -66,5 +98,8 @@ class MapCollisionTests(unittest.TestCase):
             module = build(Path(tmp), GUEST, "delegate")
             codec = BincodeEncoder(dict[F32, U8])
             self.assertEqual(process(module, b"collision"), b"rejected")
+            self.assertEqual(process(module, b"zero"), b"rejected")
+            raw = pack("<QfBfB", 2, 0.0, 2, -0.0, 3)
+            self.assertEqual(process(module, b"r" + raw), b"rejected")
             self.assertEqual(codec.decode(process(module, b"")),
                              {1.0: 2, 2.0: 3})
