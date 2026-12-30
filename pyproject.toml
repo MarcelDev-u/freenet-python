@@ -44,4 +44,4 @@ freenet-async = "freenet.__main__:main"
 packages = ["freenet"]
 
 [tool.setuptools.package-data]
-freenet = ["py.typed"]
+freenet = ["py.typed", "*.pyi"]
