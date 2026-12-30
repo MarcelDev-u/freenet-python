@@ -12,6 +12,9 @@ ACCESSORS = {
     "contract_id": ("bytes", 0, "_input.contract.to_vec()"),
     "succeeded": ("bool", 0, "_input.success"),
     "request_id": ("int", 0, "_input.request_id"),
+    "event_processed": ("bool", 0,
+                        "matches!(_inbound, InboundDelegateMsg::"
+                        "ApplicationMessage(m) if m.processed)"),
     "down_since_ms": ("int", 0, "_input.down_since"),
     "event_context": ("bytes", 0,
                       "_inbound.get_context().map(|v| v.as_ref().to_vec())"
@@ -219,6 +222,13 @@ fn send_delegate(key: &[u8], payload: &[u8]) -> Option<OutboundDelegateMsg> {
     let sender = DelegateKey::new([0; 32], CodeHash::new([0; 32]));
     Some(OutboundDelegateMsg::SendDelegateMessage(
         DelegateMessage::new(target, sender, payload.to_vec())))
+}
+
+fn reply(payload: &[u8], context: &[u8]) -> Option<ApplicationMessage> {
+    if context.len() >= DelegateContext::MAX_SIZE { return None; }
+    Some(ApplicationMessage::new(payload.to_vec())
+        .with_context(DelegateContext::new(context.to_vec()))
+        .processed(true))
 }
 
 fn context_updated(data: &[u8]) -> Option<OutboundDelegateMsg> {
