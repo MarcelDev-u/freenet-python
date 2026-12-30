@@ -10,12 +10,12 @@ from freenet import Client, NodeError, wasm
 from tests.test_batch import CONTRACT
 
 
-async def check(url):
+async def check(url, backend="pocketpy", source=CONTRACT):
     test = unittest.TestCase()
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "contract.py"
-        path.write_text(CONTRACT)
-        code = wasm.build_file(path, backend="pocketpy")
+        path.write_text(source)
+        code = wasm.build_file(path, backend=backend)
     async with Client(url, timeout=30) as client:
         child = await client.deploy(code, b"child", parameters=os.urandom(8))
         item = await client.deploy(code, b"parent", parameters=child.key)
@@ -24,8 +24,15 @@ async def check(url):
         with test.assertRaises(NodeError):
             await item.delta(b"invalid")
         test.assertEqual(await item.read(), b"parentchild")
-        print("Batch retry and rejection passed")
+        print(backend, "batch retry and rejection passed")
+
+
+async def check_all(url):
+    from tests.test_compiled_batch import SOURCE
+    await check(url)
+    for backend in ("static", "embedded"):
+        await check(url, backend, SOURCE)
 
 
 if __name__ == "__main__":
-    asyncio.run(check(os.environ["FREENET_TEST_URL"]))
+    asyncio.run(check_all(os.environ["FREENET_TEST_URL"]))
