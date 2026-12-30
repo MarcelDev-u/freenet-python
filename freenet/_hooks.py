@@ -1,24 +1,27 @@
 """Rust entry points for the Python authoring backends."""
 
-REQUIRED = {
+from collections.abc import Container
+
+
+REQUIRED: dict[str, tuple[str, ...]] = {
     "validate": ("state",),
     "update": ("state", "data", "delta"),
     "summarize": ("state",),
     "get_delta": ("state", "summary"),
 }
-RELATED = {
+RELATED: dict[str, tuple[str, ...]] = {
     "related_keys": ("state",),
     "validate_related": ("state", "key", "data"),
     "update_related": ("state", "key", "data", "delta"),
 }
-SIGNATURES = {
+SIGNATURES: dict[str, dict[str, tuple[str, ...]]] = {
     "contract": {**REQUIRED, **RELATED},
     "delegate": {"process": ("message",)},
 }
 PREDICATES = {"validate", "validate_related"}
 
 
-def contract(hooks) -> str:
+def contract(hooks: Container[str]) -> str:
     """Supply defaults only for the hooks the author omitted."""
     wrapper = CONTRACT
     if "related_keys" not in hooks:
