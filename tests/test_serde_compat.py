@@ -26,6 +26,7 @@ CASES = [
     (b'\x01{"a":2,"a":256}', b"reject"),
     (b'\x02{"value":1,"value":2}', b"reject"),
     (b"\x03", b"null"),
+    (b"\x05", b"null"),
     (b'\x04{"x":{"a":1,"a":2}}', b'{"x":{"a":2}}'),
 ]
 GUEST = """
@@ -43,12 +44,13 @@ codecs = [
     JsonEncoder(Record, compatibility="rust"),
     JsonEncoder(Option[Option[U8]], compatibility="rust"),
     JsonEncoder(dict[str, dict[str, U8]], compatibility="rust"),
+    JsonEncoder(Option[type(None)], compatibility="rust"),
 ]
 
 def process(data):
     codec = codecs[data[0]]
     try:
-        if data[0] == 3:
+        if data[0] in (3, 5):
             return codec.encode(Some(None))
         return codec.encode(codec.decode(data[1:]))
     except ValueError:
@@ -81,6 +83,7 @@ fn main() {
             3 => JsonEncoder::<Option<Option<u8>>>::serialize(&Some(None))
                 .unwrap(),
             4 => json::<Map<String, Map<String, u8>>>(data),
+            5 => JsonEncoder::<Option<()>>::serialize(&Some(())).unwrap(),
             _ => unreachable!(),
         };
         replies.push(result);
@@ -109,6 +112,7 @@ class CompatibilityTests(unittest.TestCase):
             JsonEncoder(Record, compatibility="rust"),
             JsonEncoder(Option[Option[U8]], compatibility="rust"),
             JsonEncoder(dict[str, dict[str, U8]], compatibility="rust"),
+            JsonEncoder(Option[type(None)], compatibility="rust"),
         ]
         for frame, expected in CASES:
             codec = codecs[frame[0]]
@@ -116,7 +120,7 @@ class CompatibilityTests(unittest.TestCase):
                 if expected == b"reject":
                     with self.assertRaises(ValueError):
                         codec.decode(frame[1:])
-                elif frame[0] == 3:
+                elif frame[0] in (3, 5):
                     self.assertEqual(codec.encode(Some(None)), expected)
                     self.assertIsNone(codec.decode(expected))
                 else:
