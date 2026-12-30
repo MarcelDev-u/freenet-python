@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 
-Backend = Literal["rust", "static", "embedded"]
+Backend = Literal["rust", "static", "embedded", "pocketpy"]
 Profile = Literal["release", "dev", "size", "speed"]
 
 
@@ -116,8 +116,8 @@ impl DelegateInterface for Echo {
 
 
 def _backend(name: str):
-    if name not in ("static", "embedded"):
-        raise ValueError("Select static or embedded for Python source")
+    if name not in ("static", "embedded", "pocketpy"):
+        raise ValueError("Select static, embedded or pocketpy")
     return import_module(f".{name}", __package__)
 
 
@@ -127,13 +127,13 @@ def create(directory: str | Path, kind: str = "contract", *,
     if kind not in ("contract", "delegate"):
         raise ValueError("Select contract or delegate")
     if backend != "rust":
-        if backend not in ("static", "embedded"):
-            raise ValueError("Select rust, static or embedded")
+        if backend not in ("static", "embedded", "pocketpy"):
+            raise ValueError("Select rust, static, embedded or pocketpy")
         if not isinstance(source, str) or not source.strip():
             raise ValueError("Supply Python source text")
         return _backend(backend).create(directory, source, kind)
     if source is not None:
-        raise ValueError("Select static or embedded for Python source")
+        raise ValueError("Select static, embedded or pocketpy")
     path = Path(directory)
     path.mkdir(parents=True)
     (path / "src").mkdir()
@@ -187,6 +187,10 @@ def build(directory: str | Path, *, locked: bool = False,
     marker = path / ".freenet-backend"
     if marker.exists():
         name = marker.read_text(encoding="utf-8").strip()
+        if name == "pocketpy":
+            with TemporaryDirectory() as tmp:
+                assets = _backend(name).prepare(path, work=Path(tmp))
+                return _cargo(path, options, locked, assets)
         _backend(name).prepare(path)
         from . import _native_hooks
 
@@ -208,7 +212,7 @@ def build_file(source: str | Path, *, backend: Backend = "static",
         path = create(Path(tmp) / "project", kind)
         (path / f"{kind}.py").write_text(text, encoding="utf-8")
         try:
-            compiler.prepare(path, root=file.parent)
+            assets = compiler.prepare(path, root=file.parent)
         except (ValueError, SyntaxError) as exc:
             raise ValueError(f"{file} ({backend}): {exc}") from exc
         target = os.environ.get("CARGO_TARGET_DIR")
@@ -216,7 +220,8 @@ def build_file(source: str | Path, *, backend: Backend = "static",
             base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
             target = str(Path(base) / "freenet-async" / "target")
         options.extend(["--target-dir", str(Path(target).resolve())])
-        return _cargo(path, options, False)
+        return _cargo(path, options, False,
+                      assets if backend == "pocketpy" else None)
 
 
 def _module_name(directory: Path, locked: bool) -> str:
