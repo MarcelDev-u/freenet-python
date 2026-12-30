@@ -26,6 +26,9 @@ class Stop(Change):
 class Count(Change):
     value: I16
 
+    def __hash__(self):
+        return hash(self.value)
+
 
 @positional
 @dataclass
@@ -48,6 +51,7 @@ class Unit:
 
 @dataclass
 class Record:
+    counts: dict[Count, U8]
     status: Status
     unit: Unit
     amount: Count
