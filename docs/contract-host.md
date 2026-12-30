@@ -33,6 +33,9 @@ from freenet_contract import unsafe_utc_millis, unsafe_random_bytes
 - `unsafe_utc_millis()` returns the node's UTC time in milliseconds
   since the Unix epoch. Core deprecates the contract clock and can
   reject this call in a future release.
+- `unsafe_utc_nanos()` reads the same clock in nanoseconds. It raises
+  `ValueError` outside the signed 64-bit range. Precision depends on
+  the host clock.
 - `unsafe_random_bytes(n)` returns bytes from the node's random number
   generator. Supply an integer from 0 to 65535.
 

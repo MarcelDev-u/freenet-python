@@ -27,8 +27,9 @@ def get_delta(state, summary):
 """
 LOG = "from freenet_contract import log\n" + BODY
 PROBE = ("from freenet_contract import unsafe_utc_millis, "
-         "unsafe_random_bytes\n" + LOG.replace(
+         "unsafe_utc_nanos, unsafe_random_bytes\n" + LOG.replace(
              "    return data", """    stamp = unsafe_utc_millis()
+    log(str(unsafe_utc_nanos()))
     nonce = unsafe_random_bytes(-1 if data == b"bad" else 8)
     log(str(stamp) + " " + str(len(nonce)))
     return data"""))
@@ -54,7 +55,7 @@ class ContractHostTests(unittest.TestCase):
         with self.assertWarnsRegex(RuntimeWarning, "nondeterministic"):
             _, names = _contract_host.select(PROBE, "contract")
         self.assertEqual(names, ["log", "unsafe_random_bytes",
-                                 "unsafe_utc_millis"])
+                                 "unsafe_utc_millis", "unsafe_utc_nanos"])
 
     @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY"), "needs Zig")
     def test_linkage(self):

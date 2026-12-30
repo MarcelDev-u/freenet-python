@@ -39,6 +39,24 @@ extern "C" fn host_time() -> i64 {
     freenet_stdlib::time::now().timestamp_millis()
 }
 """),
+    "unsafe_utc_nanos": ("""
+extern int host_nanos(int64_t *);
+static bool call_unsafe_utc_nanos(int argc, py_StackRef argv) {
+    if (argc) return TypeError("unsafe_utc_nanos takes no arguments");
+    int64_t value;
+    if (!host_nanos(&value)) return ValueError("UTC time out of range");
+    py_newint(py_retval(), value);
+    return true;
+}
+""", """
+#[no_mangle]
+extern "C" fn host_nanos(out: &mut i64) -> i32 {
+    match freenet_stdlib::time::now().timestamp_nanos_opt() {
+        Some(n) => { *out = n; 1 }
+        None => 0,
+    }
+}
+"""),
     "unsafe_random_bytes": ("""
 extern void host_random(unsigned char *, unsigned);
 static bool call_unsafe_random_bytes(int argc, py_StackRef argv) {

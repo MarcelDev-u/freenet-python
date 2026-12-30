@@ -41,6 +41,9 @@ to combine results. End each block with a return. Use early returns
 instead of `else`. The embedded backend runs each ordinary expression
 in its bytecode interpreter. Both backends call the Rust host directly.
 
+The node clock can have less than nanosecond precision. A time outside
+the signed 64-bit nanosecond range causes `now_ns()` to fail.
+
 With PocketPy, you can pass the context to a helper and use host calls
 in loops or expressions. The context is valid only for this event.
 Check the Boolean result of each write. Use a fourth argument to send
@@ -53,6 +56,7 @@ Use positional arguments. Supply bytes unless the table specifies a number.
 | `ctx.web_app()` | Raw contract ID of the calling web app, or empty bytes |
 | `ctx.caller_delegate()` | Raw instance ID of the calling delegate, or empty bytes |
 | `ctx.log(text)` | Send UTF-8 bytes to the node log. Return True. |
+| `ctx.now_ns()` | Node time in nanoseconds since the Unix epoch |
 | `ctx.now_ms()` | Node time in milliseconds since the Unix epoch |
 | `ctx.random_bytes(count)` | Random bytes from the node. Use an integer from 0 to 65535. |
 | `ctx.read()` | Current context bytes |
