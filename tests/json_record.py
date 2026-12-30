@@ -10,7 +10,7 @@ from freenet.serde import Char, F32, I16, U8, U128, Variants
 
 class Status(Enum):
     Idle = 10
-    Ready = 20
+    Ready: int = 20
 
 
 class Event:

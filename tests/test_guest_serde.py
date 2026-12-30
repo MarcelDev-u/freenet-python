@@ -1,5 +1,6 @@
 """Exchange bincode values with compiled contract and delegate hooks."""
 
+from enum import Enum, EnumMeta
 import os
 from pathlib import Path
 import shutil
@@ -78,6 +79,19 @@ def process(module, payload):
 
 
 class GuestCodecTests(unittest.TestCase):
+    def test_enum_order(self):
+        class Reverse(EnumMeta):
+            def __iter__(cls):
+                return reversed(cls)
+
+        class Status(Enum, metaclass=Reverse):
+            Idle = 10
+            Ready = 20
+
+        codec = BincodeEncoder(Status)
+        self.assertEqual(codec.encode(Status.Ready), pack("<I", 1))
+        self.assertIs(codec.decode(pack("<I", 0)), Status.Idle)
+
     def test_nested_annotations(self):
         for schema in ("Optional[Optional[U8]]", "(U8 | None) | None",
                        "Optional[U8 | None]", "Option[U8] | None",

@@ -8,7 +8,7 @@ from freenet import serde as s
 
 
 class Status(Enum):
-    IDLE = 3
+    IDLE: int = 3
     READY = 91
 
 
