@@ -1,0 +1,241 @@
+"""Use the schema that the compiler supplies to PocketPy."""
+
+
+U8 = ("int", 1, False)
+U16 = ("int", 2, False)
+U32 = ("int", 4, False)
+U64 = ("int", 8, False)
+U128 = ("int", 16, False)
+I8 = ("int", 1, True)
+I16 = ("int", 2, True)
+I32 = ("int", 4, True)
+I64 = ("int", 8, True)
+I128 = ("int", 16, True)
+F32 = ("float", 4)
+F64 = ("float", 8)
+Char = ("char",)
+Fixed = Variants = None
+
+
+def _check(condition):
+    if not condition:
+        raise ValueError("Invalid bincode value or limit")
+
+
+def _number(raw, signed):
+    negative = signed and raw[-1] >= 128
+    sign = 255 if negative else 0
+    size = len(raw)
+    while size > 1 and raw[size - 1] == sign:
+        size -= 1
+    n = 0
+    wide = size > 8 or (size == 8 and (raw[7] ^ sign) >= 128)
+    if wide:
+        from long_v1 import long
+        n = long(0)
+    for i in range(size - 1, -1, -1):
+        n = n * 256 + (raw[i] ^ sign)
+    return -n - 1 if negative else n
+
+
+def _integer(value, width, signed):
+    wide = type(value) is not int
+    if wide:
+        from long_v1 import long
+        _check(type(value) is long)
+    negative = value < 0
+    _check(signed or not negative)
+    if negative:
+        value = -(value + 1)
+    result = []
+    for i in range(width):
+        digit = value % 256
+        result.append(255 - digit if negative else digit)
+        value = value // 256
+    _check(value == 0 and (not signed or digit < 128))
+    return bytes(result)
+
+
+def _plan(schema):
+    if type(schema) is tuple:
+        return schema
+    if schema is bytes:
+        return ("bytes", None)
+    if schema is str:
+        return ("str", None)
+    if schema is bool:
+        return ("bool",)
+    if schema is type(None):
+        return ("unit",)
+    return schema._sdk_schema
+
+
+class _Buffer:
+    def __init__(self, codec, data):
+        self.data = data
+        self.pos = 0
+        self.items = codec.max_items
+        self.limit = codec.max_bytes
+        self.parts = []
+
+    def take(self, n):
+        _check(0 <= n <= len(self.data) - self.pos)
+        start = self.pos
+        self.pos += n
+        return self.data[start:self.pos]
+
+    def emit(self, raw):
+        _check(len(raw) <= self.limit)
+        self.limit -= len(raw)
+        self.parts.append(raw)
+
+    def number(self, width, value):
+        if self.data is None:
+            self.emit(_integer(value, width, False))
+            return value
+        raw = self.take(width)
+        if width == 8:
+            _check(raw[4:] == b"\0\0\0\0")
+        return _number(raw, False)
+
+    def transfer(self, schema, value, depth):
+        _check(depth > 0)
+        plan = _plan(schema)
+        kind = plan[0]
+        write = self.data is None
+        if kind == "unit":
+            _check(value is None)
+            return None
+        if kind == "int":
+            if write:
+                self.emit(_integer(value, plan[1], plan[2]))
+                return value
+            return _number(self.take(plan[1]), plan[2])
+        if kind == "float":
+            from _sdk_bincode import convert
+            if write:
+                _check(type(value) is float)
+                self.emit(convert(value, plan[1]))
+                return value
+            return convert(self.take(plan[1]), plan[1])
+        if kind == "bool" or kind == "option":
+            if kind == "bool":
+                _check(not write or type(value) is bool)
+                bit = 1 if value else 0
+            else:
+                bit = 0 if value is None else 1
+            tag = self.number(1, bit)
+            _check(tag <= 1)
+            if kind == "bool":
+                return tag == 1
+            if tag:
+                return self.transfer(plan[1], value, depth - 1)
+            return None
+        if kind in ("bytes", "str", "char"):
+            if write:
+                _check(type(value) is (bytes if kind == "bytes" else str))
+                raw = value if kind == "bytes" else value.encode()
+                if kind == "char":
+                    _check(len(value) == 1)
+                elif plan[1] is None:
+                    self.number(8, len(raw))
+                else:
+                    _check(len(raw) == plan[1])
+                self.emit(raw)
+                return value
+            if kind == "char":
+                raw = self.take(1)
+                for mark in (192, 224, 240):
+                    if raw[0] >= mark:
+                        raw += self.take(1)
+            else:
+                n = plan[1] if plan[1] is not None else self.number(8, 0)
+                raw = self.take(n)
+            if kind == "bytes":
+                return raw
+            from _sdk_bincode import text
+            return text(raw)
+        if kind in ("enum", "variants"):
+            choices = plan[1]
+            tag = 0
+            if write:
+                tag = choices.index(value if kind == "enum" else type(value))
+            tag = self.number(4, tag)
+            _check(tag < len(choices))
+            if kind == "enum":
+                return choices[tag]
+            return self.transfer(choices[tag], value, depth - 1)
+        if kind == "record":
+            _check(not write or type(value) is schema)
+            fields = []
+            for name, child in plan[1]:
+                item = getattr(value, name) if write else None
+                fields.append(self.transfer(child, item, depth - 1))
+            return value if write else schema(*fields)
+        if kind == "tuple":
+            if write:
+                _check(type(value) is tuple and len(value) == len(plan[1]))
+            fields = []
+            for i, child in enumerate(plan[1]):
+                item = value[i] if write else None
+                fields.append(self.transfer(child, item, depth - 1))
+            return tuple(fields)
+        if write:
+            _check(type(value) is (dict if kind == "map" else list))
+        if kind == "list" and plan[2] is not None:
+            count = plan[2]
+            _check(not write or len(value) == count)
+        else:
+            count = self.number(8, len(value) if write else 0)
+        _check(count <= self.items)
+        self.items -= count
+        if kind == "map":
+            if write:
+                for key, item in value.items():
+                    self.transfer(plan[1], key, depth - 1)
+                    self.transfer(plan[2], item, depth - 1)
+                return value
+            result = {}
+            for i in range(count):
+                key = self.transfer(plan[1], None, depth - 1)
+                _check(key not in result)
+                result[key] = self.transfer(plan[2], None, depth - 1)
+            return result
+        if write:
+            for item in value:
+                self.transfer(plan[1], item, depth - 1)
+            return value
+        return [self.transfer(plan[1], None, depth - 1) for i in range(count)]
+
+
+class BincodeEncoder:
+    def __init__(self, schema, max_bytes=67108864, max_items=1000000,
+                 max_depth=64):
+        for limit in (max_bytes, max_items, max_depth):
+            _check(type(limit) is int and limit >= 0)
+        _check(1 <= max_depth <= 128)
+        self.schema = schema
+        self.max_depth = max_depth
+        self.max_bytes = max_bytes
+        self.max_items = max_items
+
+    def decode(self, data):
+        _check(type(data) is bytes and len(data) <= self.max_bytes)
+        reader = _Buffer(self, data)
+        result = reader.transfer(self.schema, None, self.max_depth)
+        _check(reader.pos == len(data))
+        return result
+
+    def encode(self, value):
+        writer = _Buffer(self, None)
+        writer.transfer(self.schema, value, self.max_depth)
+        parts = writer.parts
+        while len(parts) > 1:
+            next_parts = []
+            for i in range(0, len(parts), 2):
+                block = parts[i]
+                if i + 1 < len(parts):
+                    block += parts[i + 1]
+                next_parts.append(block)
+            parts = next_parts
+        return parts[0] if parts else b""

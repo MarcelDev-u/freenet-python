@@ -9,6 +9,8 @@ from pathlib import Path
 import sys
 import tokenize
 
+from . import _serde_build
+
 
 def _requests(tree: ast.Module, package: str):
     for node in ast.walk(tree):
@@ -25,7 +27,12 @@ def _requests(tree: ast.Module, package: str):
                 except ImportError as exc:
                     raise ValueError(f"Invalid relative import {module}") \
                         from exc
-            yield module, tuple(a.name for a in node.names if a.name != "*")
+            names = tuple(a.name for a in node.names if a.name != "*")
+            if module == "freenet" and names:
+                for child in names:
+                    yield module, (child,)
+            else:
+                yield module, names
 
 
 def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
@@ -35,6 +42,13 @@ def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
     remaining = 2 ** 20
     while todo:
         module, children = todo.pop()
+        if module == "freenet.serde" or (
+                module == "freenet" and children in (
+                    ("BincodeEncoder",), ("serde",))):
+            guest = Path(__file__).with_name("_guest_serde.py")
+            found["freenet.serde"] = guest.read_text(encoding="utf-8"), False
+            found["freenet"] = "from freenet.serde import BincodeEncoder", True
+            continue
         if module == "freenet.typed" or (
                 module == "freenet" and children == ("typed",)):
             typed = Path(__file__).with_name("typed.py")
@@ -43,7 +57,7 @@ def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
         if module == "freenet.guest" or (
                 module == "freenet" and children == ("guest",)):
             # Exclude the desktop package initializer and its dependencies.
-            found["freenet"] = "", True
+            found.setdefault("freenet", ("", True))
             guest = Path(__file__).with_name("guest.py")
             found["freenet.guest"] = guest.read_text(encoding="utf-8"), False
             continue
@@ -84,4 +98,8 @@ def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
                 key = f"{module}.{child}"
                 if key not in found and PathFinder.find_spec(key, paths):
                     todo.append((key, ()))
+    if "freenet.serde" in found:
+        for name, (source, package_flag) in found.items():
+            if name != "freenet" and not name.startswith("freenet."):
+                found[name] = _serde_build.lower(source, True), package_flag
     return found
