@@ -100,7 +100,7 @@ Use `freenet` to run the node.
 | Check [related states](related.md#write-related-hooks-in-python) | static, embedded or pocketpy | Contract hooks |
 | Use [delegate host calls](delegate-host.md) | static, embedded or pocketpy | A delegate with access to the host |
 | Compose [typed records](models.md) | static or embedded | Field merge rules |
-| Handle [update batches](related.md#process-a-complete-update-batch-with-pocketpy) | pocketpy | All changes in one call |
+| Handle [update batches](related.md#process-a-complete-update-batch) | static, embedded or pocketpy | All changes in one call |
 | Use [typed components](typed.md) | pocketpy | State, summary and delta codecs |
 | Compose [custom components](components.md) | pocketpy | Nested contract hooks |
 | Use [a Rust hook](hybrid.md) | static or embedded | Compiled Rust for the selected hook |

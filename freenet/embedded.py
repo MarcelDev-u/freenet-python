@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 from struct import pack
 
-from . import _delegate_host, _hooks, _imports, wasm
+from . import _batch, _batch_compile, _delegate_host, _hooks, _imports, wasm
 
 
 _HOOKS = _hooks.SIGNATURES
@@ -114,7 +114,7 @@ def _compile(source: str, kind: str, *,
     if not isinstance(source, str) or len(source.encode()) > 65536:
         raise ValueError("Supply at most 65536 bytes of Python text")
     try:
-        tree = _imports.resolve(ast.parse(source), root)
+        tree = _imports.resolve(_batch_compile.parse(source, kind), root)
     except (SyntaxError, RecursionError) as exc:
         raise ValueError("Invalid Python source") from exc
     if sum(1 for _ in ast.walk(tree)) > 512:
@@ -123,13 +123,17 @@ def _compile(source: str, kind: str, *,
         host = _delegate_host.translate(tree, interpreted=True)
         if host is not None:
             return {"lib.rs": host.encode()}
-    hooks = _HOOKS[kind]
+    hooks = _batch.signatures(tree, kind)
     result: dict[str, bytes] = {}
     for fn in tree.body:
         if not isinstance(fn, ast.FunctionDef) or fn.name not in hooks:
             raise ValueError("Only hook definitions are allowed")
         if fn.name in result:
             raise ValueError(f"Duplicate hook {fn.name}")
+        if fn.name == "update_batch":
+            batch = _batch_compile.emit(fn, interpreted=True)
+            result[fn.name] = batch.encode()
+            continue
         args = fn.args
         actual = args.posonlyargs + args.args
         expected = (*hooks[fn.name], "parameters")
@@ -191,15 +195,20 @@ def _write(path: Path, kind: str, programs: dict[str, bytes]) -> None:
         if not target.exists() or target.read_bytes() != programs["lib.rs"]:
             target.write_bytes(programs["lib.rs"])
         return
+    batch = programs.get("update_batch")
     wrapper = _hooks.DELEGATE
     if kind == "contract":
-        wrapper = _hooks.contract(programs)
+        wrapper = _hooks.contract(programs, update=_batch_compile.DISPATCH
+                                  if batch else "")
     glue = "".join(
         _entry(k, v) if programs[k] else _hooks.rust_hook(k)
         for k, v in _HOOKS[kind].items() if k in programs
     )
-    files = {f"{k}.bin": code for k, code in programs.items() if code}
-    runtime = _VM if files else ""
+    files = {f"{k}.bin": code for k, code in programs.items()
+             if code and k != "update_batch"}
+    runtime = _VM if files or batch else ""
+    if batch:
+        glue += batch.decode()
     files["lib.rs"] = (wrapper + runtime + glue).encode()
     for name, data in files.items():
         dest = path / "src" / name
@@ -237,6 +246,8 @@ enum Value<'a> {
     Data(Cow<'a, [u8]>),
     Number(i64),
     Bool(bool),
+    #[allow(dead_code)]
+    Absent,
 }
 
 impl Value<'_> {
@@ -269,7 +280,8 @@ impl<'a> Vm<'a> {
         let next = depth.checked_sub(1)?;
         let op = *take(pc, 1)?.first()?;
         match op {
-            1 => self.args.get(*take(pc, 1)?.first()? as usize).cloned(),
+            1 => self.args.get(*take(pc, 1)?.first()? as usize)
+                .filter(|v| !matches!(v, Absent)).cloned(),
             2 => {
                 let n = size(pc)?;
                 Some(Data(Cow::Borrowed(take(pc, n)?)))
