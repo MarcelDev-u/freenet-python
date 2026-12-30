@@ -246,10 +246,17 @@ def update(key: Key, data: bytes, *, code_hash: bytes | None = None,
     code_hash = _update_hash(key, code_hash)
     if not isinstance(code_hash, bytes) or len(code_hash) != 32:
         raise ValueError("Expected a 32-byte code hash")
-    if delta and extra_delta is not None:
-        raise ValueError("A delta cannot have an extra delta")
     size = len(data) + (len(extra_delta) if extra_delta is not None else 0)
     b = _Request(size + 256)
+    change = _change(b, data, delta, extra_delta, related_to)
+    target = b.key(key, b.CreateByteVector(code_hash))
+    return b.contract(2, b.table(target, change))
+
+
+def _change(b: _Request, data: bytes, delta: bool,
+            extra_delta: bytes | None, related_to: Key | None) -> int:
+    if delta and extra_delta is not None:
+        raise ValueError("A delta cannot have an extra delta")
     offsets = []
     tag = 2 if delta else 1
     if extra_delta is not None:
@@ -260,9 +267,7 @@ def update(key: Key, data: bytes, *, code_hash: bytes | None = None,
     offsets.append(b.CreateByteVector(data))
     if extra_delta is not None:
         offsets.append(b.CreateByteVector(extra_delta))
-    change = b.union(tag, b.table(*offsets))
-    target = b.key(key, b.CreateByteVector(code_hash))
-    return b.contract(2, b.table(target, change))
+    return b.union(tag, b.table(*offsets))
 
 
 def subscribe(key: Key, summary: bytes = b"") -> bytes:
