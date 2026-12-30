@@ -91,7 +91,8 @@ type is `bool` for validation and `bytes` for all other hooks.
   must be Boolean. Use `not` or a two-operand `and` or `or`. The interpreter
   evaluates only the selected branch.
 
-Imports, assignments, loops, arbitrary calls, classes, slices, floats
+The build can resolve [simple imports](imports.md). Assignments in
+ordinary expressions, loops, arbitrary calls, classes, slices, floats
 and text strings are unsupported. The compiler rejects programs above
 65536 UTF-8 bytes, 512 syntax nodes or 32 nested expression levels.
 Each call permits up to 4 MiB of cumulative concatenation and byte-list

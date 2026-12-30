@@ -100,8 +100,7 @@ Use `freenet` to run the node.
 | Use the full Rust interface | rust (default) | Your Rust implementation |
 
 Use the same Python source for both routes if each hook has one return
-expression and uses only syntax common to both. Neither route supports
-imports or arbitrary Python packages. The interpreter cannot load new
+expression and uses only syntax common to both. Both routes support [simple Python imports](imports.md). The interpreter cannot load new
 code after deployment.
 
 Create a one-byte register. An update keeps the greater of the two bytes.
