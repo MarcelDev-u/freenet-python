@@ -112,3 +112,100 @@ def compose(*components):
             if not callable(getattr(part, name, None)):
                 raise TypeError("Missing component hook: " + name)
     return _Composite(components)
+
+
+def _check_key(key):
+    if not isinstance(key, bytes) or len(key) != 32:
+        raise ValueError("Supply a 32-byte contract instance ID")
+
+
+class Update:
+    """One local or related update. None means the field is absent."""
+
+    def __init__(self, related_to=None, state=None, delta=None):
+        if related_to is not None:
+            _check_key(related_to)
+        if state is None and delta is None:
+            raise ValueError("Supply a state or delta")
+        for value in (state, delta):
+            if value is not None and not isinstance(value, bytes):
+                raise TypeError("Use bytes for state and delta")
+        self.related_to = related_to
+        self.state = state
+        self.delta = delta
+
+
+class Requirements:
+    """A request for related states before the update can finish."""
+
+    def __init__(self, requests):
+        self.requests = tuple(requests)
+        if not self.requests:
+            raise ValueError("Supply at least one contract ID")
+        for key, mode in self.requests:
+            _check_key(key)
+            if not isinstance(mode, bool):
+                raise TypeError("Use a boolean subscription flag")
+
+
+def requires(*keys, subscribe=False):
+    """Request each ID once or use (ID, subscribe) to set its mode."""
+    requests = []
+    for item in keys:
+        if isinstance(item, tuple):
+            key, mode = item
+        else:
+            key, mode = item, subscribe
+        requests.append((key, mode))
+    return Requirements(requests)
+
+
+class _BatchReader:
+    """Read bincode 1 fixed-width UpdateData from freenet-stdlib."""
+
+    def __init__(self, raw):
+        self.raw = raw
+        self.pos = 0
+
+    def take(self, n):
+        if n < 0 or n > len(self.raw) - self.pos:
+            raise ValueError("Incomplete batch")
+        start = self.pos
+        self.pos += n
+        return self.raw[start:self.pos]
+
+    def number(self, size):
+        value = 0
+        data = self.take(size)
+        for i in range(size):
+            value += data[i] << (8 * i)
+        return value
+
+    def read(self):
+        updates = []
+        count = self.number(8)
+        if count < 0 or count > (len(self.raw) - self.pos) // 12:
+            raise ValueError("Invalid batch size")
+        for i in range(count):
+            tag = self.number(4)
+            if tag > 5:
+                raise ValueError("Unknown update type")
+            key = self.take(32) if tag >= 3 else None
+            state = self.take(self.number(8)) if tag % 3 != 1 else None
+            delta = self.take(self.number(8)) if tag % 3 != 0 else None
+            updates.append(Update(key, state, delta))
+        if self.pos != len(self.raw):
+            raise ValueError("Unexpected batch data")
+        return tuple(updates)
+
+
+def _run_batch(hook, state, raw, *args):
+    result = hook(state, _BatchReader(raw).read(), *args)
+    if isinstance(result, bytes):
+        return b"\x00" + result
+    if isinstance(result, Requirements):
+        encoded = b"\x01"
+        for key, mode in result.requests:
+            encoded += key + (b"\x01" if mode else b"\x00")
+        return encoded
+    raise TypeError("Return state bytes or requires(...)")
