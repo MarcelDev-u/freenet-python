@@ -3,7 +3,8 @@
 import ast
 
 
-NAMES = {"InvalidUpdate", "InvalidState", "InvalidDelta", "Deser", "Other"}
+_REASONS = {"InvalidUpdate", "InvalidUpdateWithInfo", "Deser", "Other"}
+NAMES = _REASONS | {"InvalidState", "InvalidDelta"}
 
 
 def rust(stmt: ast.Raise) -> str:
@@ -16,7 +17,7 @@ def rust(stmt: ast.Raise) -> str:
     if not call.args and name in {"InvalidDelta", "InvalidState",
                                   "InvalidUpdate"}:
         return f"ContractError::{name}"
-    if (name not in {"InvalidUpdate", "Deser", "Other"} or len(call.args) != 1
+    if (name not in _REASONS or len(call.args) != 1
             or not isinstance(call.args[0], ast.Constant)
             or not isinstance(call.args[0].value, str)):
         raise ValueError(f"Check the error arguments for {name}")
@@ -25,7 +26,7 @@ def rust(stmt: ast.Raise) -> str:
         return "ContractError::InvalidUpdate"
     # Numeric byte literals cannot inject Rust source into the wrapper.
     reason = f"String::from_utf8_lossy(&{list(message)}).into_owned()"
-    if name == "InvalidUpdate":
+    if name in {"InvalidUpdate", "InvalidUpdateWithInfo"}:
         return f"ContractError::InvalidUpdateWithInfo {{ reason: {reason} }}"
     return f"ContractError::{name}({reason})"
 

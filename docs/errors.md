@@ -63,7 +63,8 @@ def update(state, data, delta):
 
 | Exception | Rust contract error |
 | --- | --- |
-| InvalidUpdate() | InvalidUpdate |
+| InvalidUpdate() or InvalidUpdate("") | InvalidUpdate |
+| InvalidUpdateWithInfo("") | InvalidUpdateWithInfo with an empty reason |
 | InvalidUpdate("reason") | InvalidUpdateWithInfo |
 | InvalidDelta() | InvalidDelta |
 | InvalidState() | InvalidState |
