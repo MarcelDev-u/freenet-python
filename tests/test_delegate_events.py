@@ -160,7 +160,7 @@ fn events() {
     });
     let started = Event::read(&msg).unwrap();
     assert_eq!(started.kind, b"node_started");
-    assert_eq!(started.down_since, 200);
+    assert_eq!(started.down_since, Some(200));
     let installed = In::Lifecycle(LifecycleEvent::Installed);
     assert_eq!(Event::read(&installed).unwrap().kind, b"installed");
     let wakeup = In::WakeupFired { tag: b"refresh".to_vec() };

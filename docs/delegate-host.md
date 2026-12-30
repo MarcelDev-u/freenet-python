@@ -192,7 +192,11 @@ Read event details with these methods.
   Check this identity before you act on a delegate message.
 - `ctx.request_id()` returns a user response ID or -1.
 - `ctx.down_since_ms()` returns the last known running time in milliseconds
-  since the Unix epoch or -1 if unavailable.
+  since the Unix epoch. It returns -1 if the time is absent or larger
+  than the maximum signed 64-bit integer.
+- `ctx.down_since_bytes()` returns all eight little-endian bytes of the
+  unsigned time. It returns empty bytes if the time is absent. Older
+  compilers skipped the event for times above the signed limit.
 - `ctx.event_context()` returns the event's context or empty bytes.
   The node can replace this field. Do not use it as an identity.
 - `ctx.event_processed()` reads the flag from an application message
