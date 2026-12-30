@@ -223,9 +223,18 @@ class _Lower(ast.NodeTransformer):
                for dec in node.decorator_list):
             raise ValueError("Use @dataclass without arguments in PocketPy")
         if any(_name(b) == "Enum" for b in node.bases):
-            names = [x.targets[0].id for x in node.body
-                     if isinstance(x, ast.Assign)
-                     and isinstance(x.targets[0], ast.Name)]
+            names = []
+            for index, item in enumerate(node.body):
+                if isinstance(item, ast.AnnAssign) and item.value is not None:
+                    # PocketPy only needs the value of an enum member.
+                    item = ast.copy_location(
+                        ast.Assign([item.target], item.value), item)
+                    node.body[index] = item
+                if isinstance(item, ast.Assign):
+                    target, = item.targets
+                    if not isinstance(target, ast.Name):
+                        raise ValueError("Assign one enum member at a time")
+                    names.append(target.id)
             members = [f"{name}.{key}" for key in names]
             plan = f"('enum', [{', '.join(members)}], {names!r})"
         elif any(_name(dec) == "dataclass" for dec in node.decorator_list):

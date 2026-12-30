@@ -112,8 +112,8 @@ def _plan(schema: Any, records: dict[type, _Plan],
     if origin is tuple and Ellipsis not in args:
         return _Plan("tuple", tuple(map(child, args)))
     if isinstance(schema, type) and issubclass(schema, Enum):
-        values = tuple(schema)
-        if not values or len(schema.__members__) != len(values):
+        values = tuple(schema.__members__.values())
+        if not values or len(set(map(id, values))) != len(values):
             raise TypeError("Use distinct enum members")
         return _Plan("enum", (schema, values))
     if isinstance(schema, type) and is_dataclass(schema):
