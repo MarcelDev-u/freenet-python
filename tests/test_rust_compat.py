@@ -41,20 +41,16 @@ class CompatibilityTests(unittest.TestCase):
             frames = subprocess.check_output(cmd + ["bincode"], cwd=base)
             expected = (fixtures / "bincode.json").read_bytes()
             self.assertEqual(json.loads(frames), json.loads(expected))
-            payload = json.dumps({
-                "manifest_version": 1,
-                "lifecycle": ["installed", "node_started"],
-                "capabilities": ["background"],
-                "wakeups": [{"tag": tag, "every_secs": secs} for tag, secs
-                            in [("a", 9), ("b", 800000), ("a", 222), ("", 1)]]
-            }).encode()
-            section = b"\x10freenet-manifest" + payload
-            size = bytes([128 | (len(section) & 127), len(section) >> 7])
-            code = b"\0asm\1\0\0\0\0" + size + section
+            spec = wasm.DelegateManifest(
+                lifecycle=("installed", "node_started"),
+                capabilities=("background",),
+                wakeups=(("a", 9), ("b", 800000), ("a", 222), ("", 1)))
+            code = spec.attach(b"\0asm\1\0\0\0")
             data = wasm.pack_versioned(code)
             output = subprocess.check_output(cmd + ["artifacts"], cwd=base,
                                              input=data)
-            version, manifest, schedule = json.loads(output)
+            version, manifest, schedule, raw = json.loads(output)
+            self.assertEqual(bytes(raw), spec.to_bytes())
             info = wasm.inspect_manifest(code)
             self.assertEqual(wasm.load_versioned(data), (code, version))
             self.assertEqual(info.lifecycle, tuple(manifest["lifecycle"]))

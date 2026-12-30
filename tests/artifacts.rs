@@ -18,6 +18,6 @@ fn main() {
         .collect();
     println!(
         "{}",
-        serde_json::json!([version.to_string(), manifest, schedule])
+        serde_json::json!([version.to_string(), manifest, schedule, manifest.to_bytes()])
     );
 }

@@ -41,6 +41,8 @@ def translate(source: str, kind: str, path: Path) -> str | None:
             _pocket_host.validate(fn)
             continue
         size = len(signatures[fn.name])
+        if fn.name == "validate" and count == 3:
+            size = 2
         if (count not in (size, size + 1) or args.kwonlyargs or args.vararg
                 or args.kwarg or args.defaults or fn.decorator_list):
             raise ValueError(f"Check arguments and decorators on {fn.name}")

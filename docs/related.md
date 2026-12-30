@@ -67,8 +67,30 @@ update to the main state. If `event.delta` is true, `event.data` holds
 only a delta. Otherwise it holds a state and `event.extra_delta` holds
 the optional delta. Check for `None` because a delta can be empty.
 
-The typed `item.watch()` stream raises `DeltaError` on a related update.
-It cannot use the dependency data as the main state.
+Use `item.watch(include_related=True)` to read dependency updates and
+decoded main states in the same loop. A dependency can have a different
+codec. The SDK keeps its bytes separate from the main state and reducer.
+
+```python
+from contextlib import aclosing
+from freenet import RelatedUpdate, encode_key
+
+
+async def follow(item):
+    async with aclosing(item.watch(include_related=True)) as events:
+        async for event in events:
+            if isinstance(event, RelatedUpdate):
+                print(encode_key(event.related_to), event.state, event.delta)
+            else:
+                print("Main state", event)
+```
+
+A `RelatedUpdate` includes the raw instance ID and both payload fields.
+An absent field is `None`. An empty field is `b""`. This option exposes
+notifications that Core sends on the main subscription. It does not open
+a separate subscription to each dependency. For main-state deltas, supply
+the usual `initial` and `reduce` arguments. By default, `item.watch()`
+still raises `DeltaError` on a related update.
 
 ## Write related hooks in Python
 
@@ -124,11 +146,13 @@ The wrapper does not retain related states between calls or subscribe
 to changes. A related ID alone does not prove who supplied the data.
 Use contract rules to check the data before you accept it.
 
-## Process a complete update batch with PocketPy
+## Process a complete update batch
 
 Use `update_batch(state, updates, parameters)` in place of `update` and
 `update_related`. Omit the last argument if the hook needs no parameters.
-Select `--backend pocketpy` or `--backend auto` for a single file.
+Select `--backend static`, `--backend embedded` or `--backend pocketpy`.
+The static and embedded compilers use the Rust batch directly and never
+load PocketPy. Only `--backend auto` permits a fallback.
 
 The hook receives the current state and a tuple of `freenet.guest.Update`
 objects in the order that Core supplies. The tuple can be empty. Each
@@ -146,42 +170,70 @@ Test for `None` to distinguish a missing field from an empty field.
 The SDK validates the current state and the final state. The batch hook
 must check all incoming data, including related IDs and state bytes.
 The `related_keys` and `validate_related` hooks still apply during state
-validation. They do not filter the batch. Raise `ValueError` to reject it.
+validation. They do not filter the batch. Raise `InvalidUpdate` to reject it.
 
 The following hook reads a one-byte minimum from another contract.
 Pass that contract's raw instance ID as the deployment parameters.
 The other hooks must use a one-byte state for this example.
 
 ```python
-from freenet.guest import requires
+from freenet.guest import InvalidUpdate, requires
 
 
 def update_batch(state, updates, parameters):
-    minimum = None
+    found = False
     value = state[0]
     for item in updates:
         if item.related_to is None:
-            for field in (item.state, item.delta):
-                if field is not None:
-                    if len(field) != 1:
-                        raise ValueError("Expected one byte")
-                    value = max(value, field[0])
+            if item.state is not None:
+                if len(item.state) != 1:
+                    raise InvalidUpdate("Expected a one-byte state")
+                value = max(value, item.state[0])
+            if item.delta is not None:
+                if len(item.delta) != 1:
+                    raise InvalidUpdate("Expected a one-byte delta")
+                value = max(value, item.delta[0])
         elif item.related_to == parameters and item.state is not None:
             if len(item.state) != 1:
-                raise ValueError("Invalid minimum")
-            minimum = item.state[0]
-    if minimum is None:
+                raise InvalidUpdate("Invalid minimum")
+            value = max(value, item.state[0])
+            found = True
+    if not found:
         return requires(parameters)
-    return bytes([max(value, minimum)])
+    return bytes([value])
 ```
+
+With static and embedded, use a direct loop over `updates`, a constant
+index such as `updates[-1]`, or `len(updates)`. You can use `if`, `else`,
+`continue`, `break`, assignments and early returns. Set a local before
+the loop if you need it later. Keep its type fixed. Test optional fields
+before you use them as bytes. Finish the hook with a return or raise.
+The embedded backend uses its bytecode interpreter for expressions.
+Use PocketPy for nested loops and general Python objects.
 
 Return `requires(key)` to request state once. Return
 `requires(key, subscribe=True)` to request state and a subscription.
 For mixed modes use `requires(first, (second, True))`. The modes map to
 `StateOnce` and `StateThenSubscribe` in the Rust SDK. Core controls actual
-subscription delivery.
+subscription delivery. The SDK keeps the first occurrence of each ID.
+If any request for that ID specifies a subscription, the SDK keeps it.
 
 A request returns no new state. Ask for all missing IDs in one call.
 Core can retry the hook with related states in the batch. Check each
 ID before use. Local tests on Core 1.0.1 and 1.0.2 verified one retry
 with a locally stored contract. A failed request can reject the update.
+
+## Mark a state as missing
+
+Use `await client.put(code, data, related={key: None})` to identify a
+dependency without supplying its state. This also works with
+`client.deploy`. An empty byte string means that the state is present.
+
+The SDK selects a separate native session for that PUT because the
+FlatBuffers reader treats every listed state as present. The session
+uses the same endpoint, authentication and limits. It sends the request
+once. An endpoint that accepts only FlatBuffers cannot handle this form.
+Use bytes for all states with `wire.put` and `put_and_subscribe`.
+
+After a reconnect, the snapshot restores the main state. It cannot
+recover related events that occurred during the gap.

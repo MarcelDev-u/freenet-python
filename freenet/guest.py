@@ -139,13 +139,15 @@ class Requirements:
     """A request for related states before the update can finish."""
 
     def __init__(self, requests):
-        self.requests = tuple(requests)
-        if not self.requests:
-            raise ValueError("Supply at least one contract ID")
-        for key, mode in self.requests:
+        modes = {}
+        for key, mode in requests:
             _check_key(key)
             if not isinstance(mode, bool):
                 raise TypeError("Use a boolean subscription flag")
+            modes[key] = mode or modes.get(key, False)
+        if not modes:
+            raise ValueError("Supply at least one contract ID")
+        self.requests = tuple(modes.items())
 
 
 def requires(*keys, subscribe=False):
@@ -209,3 +211,66 @@ def _run_batch(hook, state, raw, *args):
             encoded += key + (b"\x01" if mode else b"\x00")
         return encoded
     raise TypeError("Return state bytes or requires(...)")
+
+
+def _run_validation(hook, state, raw, parameters):
+    """Read the sorted related state map and encode a validation result."""
+    reader = _BatchReader(raw)
+    related = {}
+    count = reader.number(8)
+    if count < 0 or count > (len(raw) - 8) // 33:
+        raise ValueError("Invalid related state count")
+    for i in range(count):
+        key = reader.take(32)
+        present = reader.number(1)
+        if present > 1 or key in related:
+            raise ValueError("Invalid related state entry")
+        related[key] = reader.take(reader.number(8)) if present else None
+    if reader.pos != len(raw):
+        raise ValueError("Unexpected related state data")
+    result = hook(state, parameters, related)
+    if isinstance(result, Requirements):
+        encoded = b"\x02"
+        for key, subscribe in result.requests:
+            if subscribe or related.get(key) is not None:
+                raise ValueError("Request missing states only")
+            encoded += key
+        return encoded
+    return b"\x00" if result is True else b"\x01"
+
+
+class ContractError(Exception):
+    """Reject the current operation with a Freenet error."""
+
+
+class Deser(ContractError):
+    tag = 0
+
+
+class InvalidUpdate(ContractError):
+    tag = 1
+
+
+class InvalidState(ContractError):
+    tag = 3
+
+
+class InvalidDelta(ContractError):
+    tag = 4
+
+
+class Other(ContractError):
+    tag = 5
+
+
+def _protect(hook):
+    def call(*args):
+        try:
+            return hook(*args)
+        except ContractError as error:
+            message = str(error)
+            tag = error.tag
+            if tag == 1 and message:
+                tag = 2
+            return (bytes([tag]) + message.encode(),)
+    return call

@@ -46,3 +46,24 @@ class ManifestTests(unittest.TestCase):
                       section(b'{"manifest_version":1,"manifest_version":2}')):
             with self.subTest(extra=extra[:20]), self.assertRaises(ValueError):
                 wasm.inspect_manifest(HEADER + extra)
+
+    def test_write(self):
+        for spec in (wasm.DelegateManifest(), wasm.DelegateManifest(
+                capabilities=("background",), wakeups=(("żółć", 61),))):
+            raw = spec.to_bytes()
+            self.assertEqual(wasm.DelegateManifest.from_bytes(raw), spec)
+            module = spec.attach(HEADER)
+            self.assertEqual(wasm.inspect_manifest(module), spec)
+            with self.assertRaises(ValueError):
+                spec.attach(module)
+        self.assertNotIn(b"wakeups", wasm.DelegateManifest().to_bytes())
+
+    def test_limits(self):
+        with self.assertRaises(ValueError):
+            wasm.DelegateManifest.from_bytes(b" " * 4097)
+        with self.assertRaises(ValueError):
+            wasm.DelegateManifest(wakeups=(("x" * 4096, 9),)).to_bytes()
+        with self.assertRaises(ValueError):
+            wasm.DelegateManifest(wakeups=(("x", True),))
+        with self.assertRaises(ValueError):
+            wasm.DelegateManifest(capabilities=("typo",))

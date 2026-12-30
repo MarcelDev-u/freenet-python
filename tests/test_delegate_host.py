@@ -20,17 +20,24 @@ def process(message, params, ctx):
         caller = ctx.caller_delegate()
         return app + caller
     if message == b"read":
-        return ctx.get_secret(b"demo")
+        secret = ctx.get_secret(b"demo")
+        if secret is None:
+            return b"missing"
+        return secret
     if message == b"delete":
         removed = ctx.remove_secret(b"demo")
         return b"yes" if removed else b"no"
     if message == b"list":
         return ctx.list_secrets(b"de")
     if message == b"size":
-        if ctx.has_secret(b"demo"):
-            n = ctx.get_secret_len(b"demo")
+        n = ctx.get_secret_len(b"demo")
+        if n is not None:
             return bytes([n])
         return b"missing"
+    if len(message) == 32:
+        if ctx.get_contract_state(message) is None:
+            return b"missing"
+        return b"present"
     if message == b"state":
         return ctx.get_contract_state(params)
     if message == b"context":

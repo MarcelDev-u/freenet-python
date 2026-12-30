@@ -27,19 +27,20 @@ _CALLS = {
     "write": ("bool", 1, "ctx.write({0})"),
     "clear": ("bool", 0, "ctx.write(&[])"),
     "has_secret": ("bool", 1, "ctx.has_secret({0})"),
-    "get_secret_len": ("int", 1, "ctx.get_secret_len({0})? as i64"),
-    "get_secret": ("bytes", 1, "ctx.get_secret({0})?"),
+    "get_secret_len": ("int", 1, "ctx.get_secret_len({0}).map(|n| n as i64)"),
+    "get_secret": ("bytes", 1, "ctx.get_secret({0})"),
     "set_secret": ("bool", 2, "ctx.set_secret({0}, {1})"),
     "remove_secret": ("bool", 1, "ctx.remove_secret({0})"),
     "list_secrets": ("bytes", 1, "encode_secret_key_list("
                      "ctx.list_secrets({0}).iter().map(Vec::as_slice))"),
     "get_contract_state": ("bytes", 1, "ctx.get_contract_state("
-                           "({0}).try_into().ok()?)?"),
+                           "({0}).try_into().ok()?)"),
     "create_delegate": ("bytes", 4,
                         "{{ let (id, hash) = ctx.create_delegate({0}, {1}, "
                         "({2}).try_into().ok()?, ({3}).try_into().ok()?"
                         ").ok()?; [id, hash].concat() }}"),
 }
+_OPTIONAL = {"get_contract_state", "get_secret", "get_secret_len"}
 _TYPES = {"bytes": bytes, "int": int, "bool": bool}
 
 
@@ -56,6 +57,7 @@ class _Program:
         self.host = host
         self.interpreted = interpreted
         self.env: dict[str, tuple[str, str]] = {}
+        self.options: dict[str, str] = {}
 
     def bind(self, node: ast.AST, name: str, kind: str, ref: str) -> None:
         if name in self.env or name in {self.host, "min", "max", "bytes",
@@ -90,7 +92,27 @@ class _Program:
         return "int", (f"match {run} {{ Number(n) => n, "
                        "_ => return None }")
 
-    def value(self, node: ast.expr) -> tuple[str, str]:
+    @staticmethod
+    def optional(node: ast.expr) -> bool:
+        return (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in _OPTIONAL)
+
+    def value(self, node: ast.expr, *, keep=False) -> tuple[str, str]:
+        if (isinstance(node, ast.Compare) and len(node.ops) == 1
+                and isinstance(node.ops[0], (ast.Is, ast.IsNot))
+                and isinstance(node.comparators[0], ast.Constant)
+                and node.comparators[0].value is None):
+            left = node.left
+            if isinstance(left, ast.Name) and left.id in self.options:
+                code = self.options[left.id]
+            elif self.optional(left):
+                _, code = self.value(left, keep=True)
+            else:
+                _fail(node, "Compare an optional host result with None")
+            present = isinstance(node.ops[0], ast.IsNot)
+            test = "is_some" if present else "is_none"
+            return "bool", f"{code}.{test}()"
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             attr = node.func
             if (not isinstance(attr.value, ast.Name)
@@ -107,7 +129,10 @@ class _Program:
                 if actual != expected:
                     _fail(arg, f"Expected {expected}")
                 args.append(code)
-            return kind, template.format(*args)
+            result = template.format(*args)
+            if attr.attr in _OPTIONAL and not keep:
+                result += "?"
+            return kind, result
         kind, code = self.expression(node)
         if kind == "bytes":
             code = f"({code}).to_vec()"
@@ -175,7 +200,9 @@ class _Program:
                 if kind != "bool":
                     _fail(stmt, "Use a Boolean condition")
                 saved = self.env.copy()
+                options = self.options.copy()
                 branch = self.block(stmt.body)
+                self.options = options
                 self.env = saved
                 lines.append(f"if {code} {{ {branch} }}")
             elif (self.callbacks and isinstance(stmt, ast.Expr)
@@ -192,10 +219,15 @@ class _Program:
                 lines.append(f"if !{code} {{ return None; }}")
             elif (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
                   and isinstance(stmt.targets[0], ast.Name)):
-                kind, code = self.value(stmt.value)
+                name = stmt.targets[0].id
+                kind, code = self.value(stmt.value, keep=True)
                 local = f"_v{len(self.env)}"
-                ref = local + ".as_slice()" if kind == "bytes" else local
-                self.bind(stmt, stmt.targets[0].id, kind, ref)
+                if self.optional(stmt.value):
+                    self.options[name] = local
+                    ref = local + (".as_deref()?" if kind == "bytes" else "?")
+                else:
+                    ref = local + ".as_slice()" if kind == "bytes" else local
+                self.bind(stmt, name, kind, ref)
                 lines.append(f"let {local} = {code};")
             else:
                 _fail(stmt, "Use an assignment, a write or an early return")

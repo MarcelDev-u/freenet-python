@@ -107,17 +107,36 @@ async def receive(session):
   `assemble()` returns all remaining bytes. Decode a complete reply
   with `bincode.decode`. A valid client error raises a typed exception
   when you read the handle. Other replies remain available.
-- Consume each handle promptly. The session can hold eight unfinished
-  or unread replies. The `max_size` limit applies to each reply and to
-  the total payload bytes in the receive queue. Each stream has at most
-  256 chunks of up to 256 KiB each. Buffers for assembled replies and
-  errors require additional memory.
-- Use `aclosing` with a handle or with `session.recv_stream()`. Closing
-  an unfinished handle, cancelling a transfer, a timeout, invalid framing
-  or exceeding a limit closes the session and invalidates all handles.
-  Discard partial output. Check the effect of a write before you retry.
-  Use a new session to reconnect.
+
+## Cancel a reply or pause a reader
+
+Use `async with aclosing(await session.next_stream()) as stream` or
+`async with aclosing(session.recv_stream()) as stream`. To stop one
+reply, exit the block or cancel the task that reads the handle. Closing
+an active handle cancels its reader. The session can receive other
+replies. The node still sends the remaining chunks. The session checks
+their framing and discards the data on subsequent reads. Discard any
+partial result.
+
+The queue holds up to eight replies. A cancelled stream uses a slot
+until its final chunk arrives. Each stream has at most 256 chunks of
+up to 256 KiB. The `max_size` limit applies both to each reply and to
+the sum of queued payload bytes. Allow additional memory for one
+incoming frame, the WebSocket buffers, errors and assembled results.
+
+Read independent handles concurrently. When a frame cannot fit, the
+session keeps that frame and pauses socket reads until another handle
+releases space. The session timeout also limits each wait for space.
+If a sequential `recv()` or `recv_stream()` cannot proceed without
+claiming a second reply and no other reader can free space, it raises
+`ProtocolError` immediately.
+
+A timeout, invalid framing, cancellation before a reply is claimed,
+or a failed send closes the connection. Create a new session and check
+the effect of any write before you retry.
 
 To check a large GET on a disposable local node, set `FREENET_TEST_URL`
 to its WebSocket endpoint. Run `python -m tests.live_streaming` with
 the Rust WASM tools installed.
+
+Use [custom bincode schemas](bincode.md) for application data.

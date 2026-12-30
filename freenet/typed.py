@@ -1,6 +1,6 @@
 """Use independent codecs for contract fields and their updates."""
 
-from freenet.guest import Requirements, pack, unpack
+from freenet.guest import Requirements, _check_key, pack, unpack
 
 
 class Codec:
@@ -32,7 +32,8 @@ class Change:
 class Context:
     """Supply the original record and decoded parameters to each field."""
 
-    def __init__(self, record, parameters):
+    def __init__(self, record, parameters, related=None):
+        self.related = {} if related is None else related
         self.record = record
         self.parameters = parameters
 
@@ -86,12 +87,31 @@ class Contract:
         return Context(self.state.decode(state),
                        self.parameters.decode(parameters))
 
-    def validate(self, state, parameters=None):
+    def validate(self, state, parameters=None, related=None):
+        """Check all fields and combine missing contract IDs for one retry."""
         try:
             ctx = self._context(state, parameters)
+            if related is not None:
+                for key, data in related.items():
+                    _check_key(key)
+                    if data is None:
+                        continue
+                    if not isinstance(data, bytes):
+                        return False
+                    codec = self.related.get(key, (RAW, RAW))[0]
+                    ctx.related[key] = codec.decode(data)
+            missing = {}
             for name, field in self.fields.items():
-                if field.component.validate(ctx.record[name], ctx) is not True:
+                result = field.component.validate(ctx.record[name], ctx)
+                if isinstance(result, Requirements):
+                    for key, subscribe in result.requests:
+                        if subscribe or key in ctx.related:
+                            return False
+                        missing[key] = False
+                elif result is not True:
                     return False
+            if missing:
+                return Requirements(list(missing.items()))
             return True
         except ValueError:
             return False

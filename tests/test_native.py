@@ -181,14 +181,81 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(TransportError):
                 await session.next_stream()
 
+    async def paused(self, session, task, expected):
+        async def wait():
+            while session._pending is None:
+                if task.done():
+                    self.fail("Reader did not pause")
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(wait(), 1)
+        self.assertEqual(session._pending, expected)
+        self.assertFalse(task.done())
+
+    async def test_slow_consumer(self):
+        frame = block(9, OK)
+        self.events = [PEERS, FRAMES["raw_header"], frame, OK]
+        async with NativeSession(self.url, max_size=20, timeout=1) as session:
+            await session.send(QUERY)
+            slow = await session.next_stream()
+            fast = await session.next_stream()
+            task = asyncio.create_task(fast.assemble())
+            await self.paused(session, task, frame)
+            self.assertEqual(session._inbox.buffered, len(PEERS))
+            self.assertEqual(await slow.assemble(), PEERS)
+            self.assertEqual(await asyncio.wait_for(task, 1), OK)
+            self.assertEqual(await session.recv(), OK)
+
+    async def test_consumer_cancel_during_pause(self):
+        frame = block(9, OK)
+        self.events = [PEERS, FRAMES["raw_header"], frame, OK]
+        async with NativeSession(self.url, max_size=20, timeout=1) as session:
+            await session.send(QUERY)
+            slow = await session.next_stream()
+            fast = await session.next_stream()
+            task = asyncio.create_task(fast.assemble())
+            await self.paused(session, task, frame)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual(await slow.assemble(), PEERS)
+            self.assertEqual(await session.recv(), OK)
+            self.assertFalse(session._inbox.active)
+
+    async def test_wait_for_slot(self):
+        self.events = [OK] * 8 + [PEERS]
+        async with self.session as session:
+            await session.send(QUERY)
+            handles = [await session.next_stream() for _ in range(8)]
+            task = asyncio.create_task(session.next_stream())
+            await self.paused(session, task, PEERS)
+            await handles.pop().aclose()
+            stream = await asyncio.wait_for(task, 1)
+            self.assertEqual(await stream.assemble(), PEERS)
+            for handle in handles:
+                self.assertEqual(await handle.assemble(), OK)
+
+    async def test_stalled_consumer(self):
+        self.events = [PEERS, FRAMES["raw_header"], block(9, OK)]
+        async with NativeSession(self.url, max_size=20, timeout=1) as session:
+            await session.send(QUERY)
+            slow = await session.next_stream()
+            fast = await session.next_stream()
+            with self.assertRaises(asyncio.TimeoutError):
+                await fast.assemble()
+            self.assertIsNone(session._pending)
+            with self.assertRaises(TransportError):
+                await slow.assemble()
+
     async def test_close_unread(self):
-        self.events = [FRAMES["raw_header"]]
+        self.events = [FRAMES["raw_header"], PEERS, block(9, OK), OK]
         async with self.session as session:
             await session.send(QUERY)
             stream = await session.next_stream()
             await stream.aclose()
-            with self.assertRaises(TransportError):
-                await session.recv()
+            self.assertEqual(await session.recv(), PEERS)
+            self.assertEqual(await session.recv(), OK)
+            self.assertFalse(session._inbox.active)
 
     async def test_cancel_handle(self):
         self.events = [FRAMES["raw_header"], FRAMES["get_header"]]
@@ -201,8 +268,33 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
+            self.events = [block(9, OK), FRAMES["get_chunk"]]
+            await session.send(QUERY)
+            self.assertEqual(await b.assemble(), FRAMES["fetched"])
+
+    async def test_close_active_handle(self):
+        self.events = [FRAMES["raw_header"]]
+        async with self.session as session:
+            await session.send(QUERY)
+            stream = await session.next_stream()
+            task = asyncio.create_task(stream.assemble())
+            await asyncio.sleep(0)
+            await stream.aclose()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.events = [block(9, OK), PEERS]
+            await session.send(QUERY)
+            self.assertEqual(await session.recv(), PEERS)
+
+    async def test_invalid_cancelled_tail(self):
+        self.events = [FRAMES["raw_header"], block(9, PEERS), OK]
+        async with self.session as session:
+            await session.send(QUERY)
+            await (await session.next_stream()).aclose()
+            with self.assertRaisesRegex(ProtocolError, "length"):
+                await session.recv()
             with self.assertRaises(TransportError):
-                await b.assemble()
+                await session.recv()
 
     async def test_bad_header(self):
         self.events = [pack("<IIIQI", 0, 5, 1, 8, 0) + bytes(64) + b"\2"]
@@ -224,14 +316,15 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_early_close(self):
         first = pack("<IIIIIQ", 0, 4, 1, 0, 2, 8) + PEERS[:8]
-        self.events = [first]
+        last = pack("<IIIIIQ", 0, 4, 1, 1, 2, 12) + PEERS[8:]
+        self.events = [first, last, OK]
         async with self.session as session:
             await session.send(QUERY)
             async with aclosing(session.recv_stream()) as stream:
                 self.assertEqual(await anext(stream), PEERS[:8])
                 with self.assertRaises(RuntimeError):
                     await session.recv()
-            await asyncio.wait_for(self.done.wait(), 2)
+            self.assertEqual(await session.recv(), OK)
 
     async def test_cancel_read(self):
         async with self.session as session:

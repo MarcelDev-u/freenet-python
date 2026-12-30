@@ -32,6 +32,13 @@ for (const x of WebAssembly.Module.imports(code)) {
     hooks[x.module] ??= {};
     hooks[x.module][x.name] = () => { throw Error(x.name); };
 }
+if (process.argv[2]) {
+    const length = Number(process.argv[2]);
+    hooks.freenet_delegate_contracts.__frnt__delegate__get_contract_state_len =
+        () => BigInt(length);
+    hooks.freenet_delegate_secrets.__frnt__delegate__get_secret_len =
+        () => length;
+}
 const {exports: api} = new WebAssembly.Instance(code, hooks);
 function input(data) {
     const ref = api.__frnt__initiate_buffer(Math.max(1, data.length));

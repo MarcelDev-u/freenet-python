@@ -28,7 +28,7 @@ def update_batch(state, updates, parameters):
         return requires(parameters)
     if updates[0].delta == b'modes':
         other = b'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-        return requires(parameters, (other, True))
+        return requires(parameters, other, (other, True), parameters)
     if len(updates) == 1:
         return updates[0].delta
     result = state
@@ -62,7 +62,7 @@ def batch(items):
 
 
 # Run the pinned Rust entry point without a node that can merge updates.
-RUN = """
+_RUN = """
 const fs = require("node:fs");
 const code = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
 const {exports: api} = new WebAssembly.Instance(code, {
@@ -77,12 +77,19 @@ function input(hex) {
     mem.writeUInt32LE(data.length, mem.readUInt32LE(Number(ref) + 24));
     return ref;
 }
-const ret = Number(api.update_state(...process.argv.slice(2).map(input)));
+const ret = Number(api.ENTRY(...process.argv.slice(2).map(input)));
 const mem = Buffer.from(api.memory.buffer);
-if (mem.readUInt32LE(ret + 8) !== 2) throw Error("Unexpected result");
+if (mem.readUInt32LE(ret + 8) !== KIND) throw Error("Unexpected result");
 const start = mem.readUInt32LE(ret);
 process.stdout.write(mem.subarray(start, start + mem.readUInt32LE(ret + 12)));
 """
+
+
+def runner(entry, kind):
+    return _RUN.replace("ENTRY", entry).replace("KIND", str(kind))
+
+
+RUN = runner("update_state", 2)
 
 
 class BatchTests(unittest.TestCase):
@@ -93,6 +100,13 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(_BatchReader(batch([])).read(), ())
         with self.assertRaises(ValueError):
             Update(KEY)
+
+    def test_duplicate_requests(self):
+        second = bytes(32)
+        merged = requires(KEY, second, (KEY, True), (KEY, False))
+        self.assertEqual(merged.requests, ((KEY, True), (second, False)))
+        with self.assertRaises(TypeError):
+            requires((KEY, True), (KEY, 0))
 
     def test_bad_input(self):
         raw = batch(CASES)

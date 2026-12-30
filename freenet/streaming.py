@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import deque
 from dataclasses import dataclass, field
 from struct import unpack_from
@@ -36,6 +37,10 @@ def _header(frame: bytes, limit: int) -> StreamHeader:
                         bool(frame[88]))
 
 
+class _Full(ProtocolError):
+    """Retry the current frame when a reader frees space."""
+
+
 @dataclass(eq=False)
 class _Reply:
     stream_id: int | None
@@ -44,12 +49,14 @@ class _Reply:
     index: int = 0
     count: int | None = None
     received: int = 0
+    cancelled: bool = False
 
     @property
     def complete(self) -> bool:
         return self.stream_id is None or self.index == self.count
 
-    def append(self, index: int, total: int, data: bytes, limit: int) -> None:
+    def append(self, index: int, total: int, data: bytes, limit: int,
+               available: int) -> None:
         if (index != self.index or not index < total <= MAX_CHUNKS
                 or self.count not in (None, total)
                 or not 0 < len(data) <= CHUNK_SIZE):
@@ -68,10 +75,13 @@ class _Reply:
                             + bytes([bool(self.header.includes_contract)]))
                 if not data.startswith(expected[self.received:end]):
                     raise ProtocolError("GET metadata differs from response")
+        if not self.cancelled and len(data) > available:
+            raise _Full("Native receive buffer is full")
         self.count = total
         self.index += 1
         self.received = end
-        self.parts.append(data)
+        if not self.cancelled:
+            self.parts.append(data)
 
 
 class _Inbox:
@@ -80,6 +90,7 @@ class _Inbox:
     def __init__(self, limit: int, capacity: int = 8):
         self.limit = limit
         self.capacity = capacity
+        self.space = asyncio.Event()
         self.waiting: deque[_Reply] = deque()
         self.active: set[_Reply] = set()
         self.buffered = 0
@@ -87,13 +98,29 @@ class _Inbox:
     def clear(self) -> None:
         for reply in self.active:
             reply.parts.clear()
+        self.space.set()
         self.active.clear()
         self.waiting.clear()
         self.buffered = 0
 
+    def cancel(self, reply: _Reply) -> None:
+        if reply not in self.active:
+            return
+        reply.cancelled = True
+        self.space.set()
+        while reply.parts:
+            self.pop(reply)
+        # Keep the ID until we validate the final chunk.
+        if reply.complete:
+            self.release(reply)
+
+    def release(self, reply: _Reply) -> None:
+        self.active.discard(reply)
+        self.space.set()
+
     def _new(self, reply: _Reply) -> None:
         if len(self.active) >= self.capacity:
-            raise ProtocolError("Too many pending native responses")
+            raise _Full("Too many pending native responses")
         self.active.add(reply)
         self.waiting.append(reply)
 
@@ -104,6 +131,8 @@ class _Inbox:
         if result or tag not in (4, 5):
             if len(frame) > self.limit:
                 raise ProtocolError("Native response exceeds the limit")
+            if self.buffered + len(frame) > self.limit:
+                raise _Full("Native receive buffer is full")
             self._new(_Reply(None, parts=deque([frame])))
             self.buffered += len(frame)
         else:
@@ -123,17 +152,23 @@ class _Inbox:
             index, count, size = unpack_from("<IIQ", frame, 12)
             if size != len(frame) - 28:
                 raise ProtocolError("Incorrect native chunk size")
+            fresh = reply is None
             if reply is None:
                 reply = _Reply(number)
+            reply.append(index, count, frame[28:], limit,
+                         self.limit - self.buffered)
+            if fresh:
                 self._new(reply)
-            reply.append(index, count, frame[28:], limit)
+            if reply.cancelled:
+                if reply.complete:
+                    self.release(reply)
+                return
             self.buffered += size
-        if self.buffered > self.limit:
-            raise ProtocolError("Native receive buffer is full")
 
     def pop(self, reply: _Reply) -> bytes:
         part = reply.parts.popleft()
         self.buffered -= len(part)
+        self.space.set()
         return part
 
 

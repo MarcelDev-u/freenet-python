@@ -12,7 +12,7 @@ from .transport import ClientConnection
 from .transport import State
 
 from .node import Node
-from .streaming import StreamHeader, _Inbox, _Reply
+from .streaming import StreamHeader, _Full, _Inbox, _Reply
 from .transport import DEFAULT_URL, TransportError, _network, deadline
 from .wire import CHUNK_SIZE, CHUNK_THRESHOLD, MAX_CHUNKS, ProtocolError
 
@@ -40,6 +40,7 @@ class NativeStream:
         self._session = session
         self._reply = reply
         self._parts = session._consume(reply)
+        self._reader: asyncio.Task | None = None
 
     @property
     def header(self) -> StreamHeader | None:
@@ -57,17 +58,25 @@ class NativeStream:
         return self
 
     async def __anext__(self) -> bytes:
-        return await anext(self._parts)
+        if self._reader is not None:
+            raise RuntimeError("The handle already has a reader")
+        self._reader = asyncio.current_task()
+        try:
+            return await anext(self._parts)
+        finally:
+            self._reader = None
 
     async def assemble(self) -> bytes:
         """Read all remaining bytes from this reply."""
         return b"".join([part async for part in self])
 
     async def aclose(self) -> None:
-        """Abort the connection if this reply is incomplete."""
-        await self._parts.aclose()
-        if self._reply in self._session._inbox.active:
-            await self._session._abort()
+        """Discard the rest of this reply and keep the session open."""
+        self._session._inbox.cancel(self._reply)
+        if self._reader is not None:
+            self._reader.cancel()
+        else:
+            await self._parts.aclose()
 
 
 class NativeSession:
@@ -84,6 +93,7 @@ class NativeSession:
         self._reading = False
         self._read_lock = asyncio.Lock()
         self._inbox = _Inbox(max_size)
+        self._pending: bytes | str | None = None
         self._next_id = 0
 
     async def __aenter__(self) -> NativeSession:
@@ -107,6 +117,7 @@ class NativeSession:
 
     async def _abort(self) -> None:
         self._ws = None
+        self._pending = None
         self._inbox.clear()
         await self._node.aclose()
 
@@ -144,13 +155,31 @@ class NativeSession:
                 return bool(self._inbox.waiting)
             return bool(reply.parts) or reply.complete
 
+        queue = self._inbox
         while not ready():
             async with self._read_lock:
                 # A different reader can receive this reply before the lock.
-                if not ready():
-                    frame = await self._receive()
+                if ready():
+                    return
+                if self._pending is None:
+                    self._pending = await self._receive()
                     self._socket()
-                    self._inbox.push(frame)
+                try:
+                    queue.push(self._pending)
+                except _Full:
+                    # recv() holds the only claim. It cannot consume a
+                    # second reply to make space for the first one.
+                    if self._reading and not any(
+                            r is not reply and r not in queue.waiting
+                            and not r.cancelled for r in queue.active):
+                        raise
+                    queue.space.clear()
+                else:
+                    self._pending = None
+                    continue
+            # Release the read lock so other handles can drain their data.
+            async with deadline(self._node._timeout):
+                await queue.space.wait()
 
     async def _claim(self) -> NativeStream:
         self._socket()
@@ -217,11 +246,16 @@ class NativeSession:
                 complete = True
                 raise error
             complete = True
+        except (GeneratorExit, asyncio.CancelledError):
+            self._inbox.cancel(reply)
+            raise
+        except BaseException:
+            if not complete:
+                await self._abort()
+            raise
         finally:
             if complete:
-                self._inbox.active.discard(reply)
-            else:
-                await self._abort()
+                self._inbox.release(reply)
 
     async def recv(self, *,
                    decode: Callable[[bytes], T] | None = None) -> bytes | T:

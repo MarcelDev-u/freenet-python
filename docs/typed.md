@@ -66,3 +66,59 @@ Send a delta with `await item.delta(model.delta.encode({"a": 4, "b": 7}))`.
 - A component can return `freenet.guest.requires(key)` from merge. The
   adapter combines all requests for one retry. If any component requests
   a subscription for a key, the combined request keeps that subscription.
+
+## Validate with related states
+
+Use three arguments for the PocketPy validation hook. Pass the related
+map to the model. In each component, check for the required ID before
+you use its value.
+
+```python
+from freenet.guest import requires
+
+
+class Gate:
+    def validate(self, value, ctx):
+        key = ctx.parameters
+        if key not in ctx.related:
+            return requires(key)
+        return value <= ctx.related[key]
+
+
+def validate(state, params, related):
+    return model.validate(state, params, related)
+```
+
+Set `related={key: (state_codec, delta_codec)}` on the model. The adapter
+decodes each supplied state once. Other IDs keep their raw bytes. A
+missing state has no entry in `ctx.related`. An empty state still goes
+through the decoder. Raise ValueError to reject malformed data.
+
+A failure in any field rejects the state. Otherwise the adapter combines
+the missing IDs from all fields. Core can retry validation with the
+requested states. Validation cannot start subscriptions. Request only
+IDs that are missing. Use the three-argument hook without `related_keys`
+or `validate_related`.
+
+Only the Rust validation entry point receives this map. Other entry
+points check local rules with an empty map. Use `requires` in `merge`
+if the update itself needs related data. See the [complete
+example](../tests/test_validation.py) and [node
+test](../tests/live_validation.py).
+
+## Check components with mypy
+
+The client stubs check the state, summary, delta and parameter types.
+Use `Context[P]` for parameters of type `P`. Use `Change[T, D]` for
+a local update with state type `T` and delta type `D`. Check
+`change.related_to` before using a change. Related values can use
+different codecs. Record keys and related IDs are dynamic, so mypy
+cannot check each value in `ctx.record` or `ctx.related`.
+
+The generic types exist only in the stubs. In client code use deferred
+annotations. In a shared PocketPy module use quoted annotations and omit
+future imports. See [the client checks](../tests/type_records.py).
+
+```sh
+mypy tests/type_records.py --warn-unused-ignores --ignore-missing-imports
+```
