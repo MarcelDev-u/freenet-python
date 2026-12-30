@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import aclosing
+import gc
 from struct import pack, unpack
 import unittest
 
@@ -243,6 +244,28 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                 await task
             self.assertEqual(await slow.assemble(), PEERS)
             self.assertEqual(await session.recv(), OK)
+            self.assertFalse(session._inbox.active)
+
+    async def test_drop_unread_handles(self):
+        self.events = [OK] * 8 + [PEERS]
+        async with self.session as session:
+            await session.send(QUERY)
+            handles = [await session.next_stream() for _ in range(8)]
+            del handles
+            gc.collect()
+            self.assertEqual(await session.recv(), PEERS)
+            self.assertEqual(session._inbox.buffered, 0)
+            self.assertFalse(session._inbox.active)
+
+    async def test_drop_unread_header(self):
+        self.events = [FRAMES["raw_header"], block(9, OK), PEERS]
+        async with self.session as session:
+            await session.send(QUERY)
+            handle = await session.next_stream()
+            del handle
+            gc.collect()
+            self.assertEqual(await session.recv(), PEERS)
+            self.assertEqual(session._inbox.buffered, 0)
             self.assertFalse(session._inbox.active)
 
     async def test_wait_for_slot(self):
