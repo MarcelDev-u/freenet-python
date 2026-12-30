@@ -12,7 +12,7 @@ from .reports import (NeighborHostingInfo, NetworkDebug,
                       NodeDiagnosticsResponse, Peer)
 from .streaming import payloads
 from .transport import DEFAULT_URL, Transport, _network, deadline
-from .wire import (ContractNotFound, ProtocolError, decode_key,
+from .wire import (ContractKey, ContractNotFound, ProtocolError, decode_key,
                    encode_key)
 
 
@@ -29,7 +29,20 @@ class Diagnostics:
     subscribers: bool = False
 
     @classmethod
-    def full(cls):
+    def basic_status(cls) -> "Diagnostics":
+        """Request only node and network information."""
+        return cls()
+
+    @classmethod
+    def for_update_propagation_debugging(
+        cls, key: ContractKey,
+    ) -> "Diagnostics":
+        """Include all details for one contract and its subscribers."""
+        contracts = ((key.instance, key.code_hash),)
+        return cls(True, True, True, contracts, True, True, True)
+
+    @classmethod
+    def full(cls) -> "Diagnostics":
         return cls(True, True, True, (), True, True, True)
 
     def encode(self) -> bytes:
