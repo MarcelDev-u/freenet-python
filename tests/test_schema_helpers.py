@@ -26,7 +26,15 @@ class Count:
 """
 
 HELPERS = """
+from __future__ import annotations
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from desktop_ui import Widget
+
+def caption(widget: Widget):
+    return widget.name
 
 @dataclass
 class Reading:

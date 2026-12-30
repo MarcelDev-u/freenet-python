@@ -32,7 +32,9 @@ Put imports for desktop type checks inside a module-level
 `if TYPE_CHECKING:` block after `from typing import TYPE_CHECKING`.
 The compiler also recognizes `import typing` and
 `if typing.TYPE_CHECKING:`. It keeps the runtime branch.
-Import actual codec schemas at runtime.
+Import actual codec schemas at runtime. Use explicit numeric widths
+for record fields that cross the codec boundary. A helper dataclass
+that you use only for calculations can use plain `int` fields.
 
 ## Example
 
