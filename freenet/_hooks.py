@@ -255,10 +255,35 @@ _SUMMARY = """        })
 """
 
 
+DELEGATE_ERRORS = """
+thread_local! {
+    static FAILURE: std::cell::Cell<Option<DelegateError>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[allow(dead_code)]
+fn delegate_reject<T>(err: DelegateError) -> Option<T> {
+    FAILURE.set(Some(err));
+    None
+}
+
+fn delegate_result<T>(run: impl FnOnce() -> Option<T>)
+    -> Result<T, DelegateError> {
+    FAILURE.set(None);
+    let output = run();
+    match FAILURE.take() {
+        Some(error) => Err(error),
+        None => output.ok_or_else(||
+            DelegateError::Other("Invalid input".into())),
+    }
+}
+"""
+
+
 def delegate(host: bool) -> str:
     """Pass the context only to delegates that request it."""
     extra = ", _ctx, _origin" if host else ""
-    return """use freenet_stdlib::prelude::*;
+    return DELEGATE_ERRORS + """use freenet_stdlib::prelude::*;
 
 struct PythonDelegate;
 
@@ -271,10 +296,8 @@ impl DelegateInterface for PythonDelegate {
         match message {
             InboundDelegateMsg::ApplicationMessage(mut msg) => {
                 msg.payload =
-                    process_message(&msg.payload, parameters.as_ref()%s)
-                    .ok_or_else(|| {
-                        DelegateError::Other("Invalid input".into())
-                    })?;
+                    delegate_result(|| process_message(
+                        &msg.payload, parameters.as_ref()%s))?;
                 Ok(vec![msg.processed(true).into()])
             }
             _ => Ok(Vec::new()),

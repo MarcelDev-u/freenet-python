@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 import re
 
+from . import _hooks
+
 
 ACCESSORS = {
     "contract_id": ("bytes", 0, "_input.contract.to_vec()"),
@@ -108,7 +110,7 @@ def manifest(decorators: list[ast.expr]) -> str:
             f"wakeups = [{', '.join(wakeups)}]))]")
 
 
-ADAPTER = """
+ADAPTER = _hooks.DELEGATE_ERRORS + """
 use freenet_stdlib::prelude::*;
 
 struct PythonDelegate;
@@ -237,6 +239,18 @@ fn ask(id: i64, text: &[u8], choices: Vec<ClientResponse<'static>>)
 """
 
 
+POCKET_FAILURE = """
+        if n < -2 && !ptr.is_null() {
+            let raw = std::slice::from_raw_parts(ptr, (-2 - n) as usize);
+            let text = std::str::from_utf8(&raw[1..]).ok()?.to_owned();
+            return delegate_reject(match raw[0] {
+                0 => DelegateError::Deser(text),
+                1 => DelegateError::Other(text),
+                _ => return None,
+            });
+        }"""
+
+
 ENTRY = """
 impl DelegateInterface for PythonDelegate {
     fn process(
@@ -246,8 +260,8 @@ impl DelegateInterface for PythonDelegate {
         let Some(input) = Event::read(&inbound) else {
             return Ok(Vec::new());
         };
-        process_event(ctx, params.as_ref(), origin, &inbound, input)
-            .ok_or_else(|| DelegateError::Other("Invalid input".into()))
+        delegate_result(|| process_event(
+            ctx, params.as_ref(), origin, &inbound, input))
     }
 }
 

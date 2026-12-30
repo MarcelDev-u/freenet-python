@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from . import _batch, _freeze, _hooks, _validation
+from . import _batch, _delegate_events, _freeze, _hooks, _validation
 
 
 _BRIDGE = """#include <time.h>
@@ -115,7 +115,8 @@ def _bridge(source: str, root: Path) -> str:
         tree.body.extend(ast.parse(_batch.SHIM).body)
     if _validation.enabled(tree):
         tree.body.extend(ast.parse(_validation.SHIM).body)
-    if any(isinstance(fn, ast.FunctionDef) and fn.name == "validate"
+    if any(isinstance(fn, ast.FunctionDef)
+           and fn.name in {"validate", "process"}
            for fn in tree.body):
         tree.body.append(ast.parse("import freenet.guest").body[0])
     modules = _freeze.sources(tree, root)
@@ -157,7 +158,7 @@ def _entry(fn: ast.FunctionDef, inputs: tuple[str, ...]) -> str:
         if n < 0 || ptr.is_null() { return None; }
         Some(std::slice::from_raw_parts(ptr, n as usize).to_vec())""")
     setup = "\n        ".join(args)
-    failure = "" if fn.name == "process" else """
+    failure = _delegate_events.POCKET_FAILURE if fn.name == "process" else """
         if n < -2 && !ptr.is_null() {
             let raw = std::slice::from_raw_parts(ptr, (-2 - n) as usize);
             let text = std::str::from_utf8(&raw[1..]).ok()?.to_owned();
@@ -234,6 +235,14 @@ def translate(source: str, kind: str) -> str:
             if dynamic and name == "validate":
                 target = "_sdk_validate"
             setup += f"{target} = _sdk_protect({target})\n"
+        shim += f'r#"{setup}"#, '
+    else:
+        setup = """
+from freenet.guest import _delegate_call
+_sdk_process = process
+def process(*args):
+    return _delegate_call(_sdk_process, *args)
+"""
         shim += f'r#"{setup}"#, '
     runtime = _RUNTIME + (
         f'static SRC: &str = concat!(include_str!("../{kind}.py"), '

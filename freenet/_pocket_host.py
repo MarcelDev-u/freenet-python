@@ -42,6 +42,13 @@ int fp_event(void *frame, Handler call, const unsigned char **out) {
     active = NULL;
     if (!ok) return -1;
     if (py_isnone(py_retval())) return -2;
+    if (py_istype(py_retval(),tp_tuple) && py_tuple_len(py_retval()) == 1) {
+        py_Ref error = py_tuple_getitem(py_retval(), 0);
+        if (!py_istype(error, tp_bytes)) return -1;
+        int n;
+        *out = py_tobytes(error, &n);
+        return -2 - n;
+    }
     if (!py_istype(py_retval(),tp_bytes)) return -1;
     int n;
     *out = py_tobytes(py_retval(), &n);
@@ -56,7 +63,8 @@ def background(**opts):
     return identity
 
 def _run_event(msg, params, call, event):
-    return process(msg, params, _Context(call)EVENT)
+    from freenet.guest import _delegate_call
+    return _delegate_call(process, msg, params, _Context(call)EVENT)
 
 class _Context:
     def __init__(self, call):
@@ -91,8 +99,9 @@ _RUN = r"""
         let mut frame: &mut Handler = &mut handle;
         let mut ptr = std::ptr::null();
         let raw = std::ptr::from_mut(&mut frame).cast();
-        let size = fp_event(raw, dispatch, &mut ptr);
-        let data = match size {
+        let n = fp_event(raw, dispatch, &mut ptr);
+        FAILURE
+        let data = match n {
             NO_REPLY
             0 => Vec::new(),
             n if n > 0 && !ptr.is_null() =>
@@ -231,6 +240,7 @@ def translate(fn: ast.FunctionDef) -> str:
     guest, arms = _methods(callbacks)
     run = _RUN.replace("METHODS", arms).replace(
         "NO_REPLY", "-2 => return Some(output)," if callbacks else "")
+    run = run.replace("FAILURE", events.POCKET_FAILURE)
     if not callbacks:
         run = 'if _input.kind != b"application" { return Some(output); }' + run
     return ("#![allow(unused_parens, dead_code)]\n"
