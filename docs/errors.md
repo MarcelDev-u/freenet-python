@@ -98,3 +98,25 @@ bad_request = WsApiError.deserialization("missing message")
 `ContractError.invalid_put(key)` and `ContractError.invalid_update(key)`
 select different operations. Both carry the cause `invalid put` in
 freenet-stdlib 0.12.4. Use `.operation` to distinguish them.
+
+## Send a native error
+
+`bincode.encode_error(error)` returns one complete bincode 1
+`Result::Err` frame. It includes the cause and any secret identifier.
+Send only details that the peer may read. For example, use the native
+timeout variant when a host cannot finish the request in time.
+
+```python
+from freenet import bincode
+from freenet.errors import RequestError, decode_error
+
+timeout = RequestError(8, operation="Timeout")
+frame = bincode.encode_error(timeout)
+assert decode_error(frame).operation == "Timeout"
+```
+
+Use `ContractError.invalid_put(key)` for a rejected PUT with a complete
+contract key. For a missing secret, supply a `DelegateError` with tag 8,
+operation `"MissingSecret"`, the 32-byte delegate instance as `key`,
+the 32-byte `code_hash` and a `SecretsId` as `secret_id`. The encoder
+rejects missing and extra fields. Keep binary frames out of logs.
