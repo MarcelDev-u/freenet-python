@@ -131,7 +131,15 @@ def _plan(schema: Any, records: dict[type, _Plan],
 
 
 def _track_key(plan: _Plan) -> bool:
-    return plan.kind not in ("integer", "str", "char", "bytes", "bool", "enum")
+    return plan.kind not in ("integer", "str", "char", "bytes", "bool")
+
+
+def _variant_index(choices, value) -> int:
+    # Custom equality can treat distinct variants as equal.
+    for index, choice in enumerate(choices):
+        if choice is value:
+            return index
+    raise ValueError("Unknown bincode variant")
 
 
 class _Budget:
@@ -251,9 +259,9 @@ class _Writer(_Budget):
                 child(item, obj)
         elif kind == "enum":
             expect(data[0])
-            self.add(data[1].index(value).to_bytes(4, "little"))
+            self.add(_variant_index(data[1], value).to_bytes(4, "little"))
         elif kind == "variants":
-            index = data[0].index(type(value))
+            index = _variant_index(data[0], type(value))
             self.add(index.to_bytes(4, "little"))
             child(data[1][index], value)
         else:

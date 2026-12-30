@@ -210,7 +210,10 @@ class _Buffer:
             choices = plan[1]
             tag = 0
             if write:
-                tag = choices.index(value if kind == "enum" else type(value))
+                member = value if kind == "enum" else type(value)
+                while tag < len(choices) and choices[tag] is not member:
+                    tag += 1
+                _check(tag < len(choices))
             tag = self.number(4, tag)
             _check(tag < len(choices))
             if kind == "enum":
@@ -243,7 +246,7 @@ class _Buffer:
         if kind == "map":
             parent = self.key_parts
             tag = _plan(plan[1])[0]
-            check = tag not in ("int", "str", "char", "bytes", "bool", "enum")
+            check = tag not in ("int", "str", "char", "bytes", "bool")
             seen = {}
             result = {}
             entries = value.items() if write else range(count)
