@@ -228,16 +228,10 @@ class Client(Delegates, Subscriptions):
                             yield event
                 else:
                     async with aclosing(self.stream(frame)) as stream:
-                        pending = _Pending(self._max_size)
+                        pending = _Pending(key, self._max_size)
                         async with deadline(self._timeout):
-                            async for response in stream:
-                                if response.kind != "notification":
-                                    _check(response, "subscribe", key)
-                                    break
-                                _check(response, "notification", key)
-                                pending.add(response)
-                            else:
-                                raise wire.ProtocolError("Missing subscribe")
+                            response = await pending.read_until(
+                                stream.__anext__, "subscribe")
                         acknowledged = True
                         yield response
                         while pending.events:

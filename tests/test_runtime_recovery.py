@@ -85,6 +85,32 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await anext(watch), b"before")
                     self.assertEqual(await anext(watch), b"after")
 
+    async def test_early_without_confirmation(self):
+        async def handler(ws):
+            await ws.recv()
+            await ws.send(frame("notification", b"before"))
+            await ws.wait_closed()
+
+        async with Client(await self.host(handler), timeout=0.3) as client:
+            async with aclosing(client[KEY].watch()) as watch:
+                with self.assertRaises(asyncio.TimeoutError):
+                    await asyncio.wait_for(anext(watch), 2)
+
+    async def test_explicit_snapshot_keeps_early_updates(self):
+        async def handler(ws):
+            await ws.recv()
+            await ws.send(frame("notification", b"early"))
+            await ws.send(frame("get", b"base"))
+            await ws.recv()
+            await ws.send(frame("subscribe"))
+            await ws.wait_closed()
+
+        async with Client(await self.host(handler), timeout=2) as client:
+            async with client.get_and_subscribe(KEY) as sub:
+                self.assertEqual(sub.initial.data, b"base")
+                event = await asyncio.wait_for(anext(sub), 2)
+                self.assertEqual(event.data, b"early")
+
     async def test_buffer_limit(self):
         async def handler(ws):
             await ws.recv()

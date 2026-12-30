@@ -44,6 +44,9 @@ subscription can receive data that the snapshot already contains.
 The client timeout covers setup and confirmation. The client retains up
 to 64 early notifications with a combined payload of up to `max_size`
 bytes. If either limit is exceeded, setup fails with `ProtocolError`.
+This limit also applies to `subscribe()` and `watch()`. The former yields
+the acknowledgement first. Both deliver early updates in arrival order
+after confirmation. If confirmation fails, both discard the buffer.
 After setup, use one reader and set your own deadline if necessary.
 
 Use `await sub.unsubscribe()` after the read ends. It discards pending
@@ -63,8 +66,17 @@ The limit applies to the entire iterator. Each retry waits at least
 Before acknowledgement the SDK repeats the read-only subscription.
 After acknowledgement it requests a fresh state with a subscription
 and yields the state as a full notification before later changes. This
-resets a watch reducer. The snapshot can repeat a state. Intermediate
-events can be lost. Do not rely on exact event delivery across a gap.
+resets a watch reducer. On recovery, the SDK treats the GET reply as
+the new base. It discards main-contract notifications received before
+that reply. It keeps related-contract notifications and all updates
+received after the reply, including updates before confirmation.
+
+The protocol has no sequence number that ties a notification to a
+snapshot. A stale snapshot can omit an earlier change. A late notification
+can repeat a change that the snapshot includes. If each increment must
+apply exactly once, include a revision in your state and each delta.
+Check that revision in your reducer. A direct `get_and_subscribe()` still
+returns all buffered notifications for applications that handle ordering.
 
 Only transport failures and timeouts trigger recovery. Protocol errors,
 node rejections and explicit close stop the iterator. Writes and combined

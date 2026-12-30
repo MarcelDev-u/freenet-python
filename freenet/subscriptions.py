@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import AsyncContextManager
 
 from .transport import ClientConnection
@@ -16,12 +17,29 @@ from .transport import Transport, _receive, _send, deadline
 class _Pending:
     """Bound notifications until the node confirms the subscription."""
 
-    def __init__(self, limit: int):
+    def __init__(self, key: bytes, limit: int):
+        self.key = key
         self.events: deque[wire.Response] = deque()
         self.remaining = limit
         self.count = 0
 
-    def add(self, event: wire.Response) -> None:
+    async def read_until(
+        self, read: Callable[[], Awaitable[wire.Response]], kind: str,
+    ) -> wire.Response:
+        while True:
+            try:
+                event = await read()
+            except StopAsyncIteration as exc:
+                raise wire.ProtocolError(f"Missing {kind} reply") from exc
+            if event.key != self.key:
+                raise wire.ProtocolError("Unexpected subscription key")
+            if event._matches_kind(kind):
+                return event
+            if event.kind != "notification":
+                raise wire.ProtocolError(f"Expected {kind} reply")
+            self._add(event)
+
+    def _add(self, event: wire.Response) -> None:
         self.remaining -= len(event.data) + len(event.extra_delta or b"")
         self.count += 1
         if self.remaining < 0 or self.count > 64:
@@ -117,32 +135,20 @@ class Subscriptions(Transport):
         *, resume: bool = False,
     ) -> AsyncIterator[Subscription]:
         decoder = wire.Decoder(max_size=self._max_size)
-        pending = _Pending(self._max_size)
+        pending = _Pending(key, self._max_size)
         ws = None
         try:
             async with deadline(self._timeout):
                 ws = await self._open()
                 await _send(ws, frame)
                 del frame
-                first = None
-                while True:
-                    event = await _receive(ws, decoder)
-                    if event.key != key:
-                        raise wire.ProtocolError("Unexpected subscription key")
-                    if event.kind == "notification":
-                        pending.add(event)
-                        continue
-                    if not event._matches_kind(kind):
-                        raise wire.ProtocolError("Unexpected reply")
-                    if first is None:
-                        first = event
-                        if resume:
-                            pending.reset_base()
-                    if not confirm:
-                        break
+                read = partial(_receive, ws, decoder)
+                first = await pending.read_until(read, kind)
+                if resume:
+                    pending.reset_base()
+                if confirm:
                     await _send(ws, wire.subscribe(key))
-                    confirm = False
-                    kind = "subscribe"
+                    await pending.read_until(read, "subscribe")
         except BaseException:
             if ws is not None:
                 await self._discard(ws)
