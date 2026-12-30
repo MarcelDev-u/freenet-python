@@ -14,6 +14,8 @@ It also supports the native bincode 1 client protocol of freenet-stdlib
 
 | Task | Guide |
 | --- | --- |
+| Build a single Python contract or delegate | `docs/single-file.md` |
+| Compile a Python file with a dependency | `docs/imports.md` |
 | Use a browser with Pyodide | `docs/browser.md` |
 | Compose typed contracts | `docs/models.md` |
 | Use secrets, context and child delegates | `docs/delegate-host.md` |
@@ -51,6 +53,20 @@ The `freenet` command starts the node. Check the SDK without a node.
 python -c "from freenet import Client"
 freenet-async --help
 ```
+
+## Compile a Python file
+
+Install Cargo and the Rust target `wasm32-unknown-unknown`. Use a Python
+file with the contract hooks in `docs/single-file.md`. The build reads
+supported helper functions from local files and installed packages.
+A running node is optional.
+
+```sh
+freenet-async build contract.py
+```
+
+This creates `contract.wasm` next to the file. Use `--force` to replace
+a previous build. Use `--backend embedded` for the interpreter.
 
 ## Try a contract on a local node
 

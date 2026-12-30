@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 from typing import NoReturn
 
-from . import _delegate_host, _hooks, wasm
+from . import _delegate_host, _hooks, _imports, wasm
 
 
 _SIGNATURES = {
@@ -184,13 +184,14 @@ fn join_bytes(a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
 """
 
 
-def translate(source: str, kind: str = "contract") -> str:
+def translate(source: str, kind: str = "contract", *,
+              root: Path = Path(".")) -> str:
     """Validate the Python syntax and generate a Rust library."""
     if kind not in ("contract", "delegate"):
         raise ValueError("Select contract or delegate")
     if len(source) > 65536:
         raise ValueError("Source exceeds 65536 characters")
-    tree = ast.parse(source)
+    tree = _imports.resolve(ast.parse(source), root)
     if sum(1 for _ in ast.walk(tree)) > 1024:
         raise ValueError("Source exceeds 1024 syntax nodes")
     if kind == "delegate":
@@ -224,7 +225,7 @@ def create(directory: str | Path, source: str, kind: str = "contract") -> Path:
     return path
 
 
-def prepare(directory: str | Path) -> None:
+def prepare(directory: str | Path, *, root: Path | None = None):
     """Regenerate the library from exactly one Python source file."""
     path = Path(directory)
     files = [path / f"{name}.py" for name in ("contract", "delegate")]
@@ -232,7 +233,8 @@ def prepare(directory: str | Path) -> None:
     if len(found) != 1:
         raise ValueError("Supply exactly one contract.py or delegate.py")
     source = found[0]
-    code = translate(source.read_text(encoding="utf-8"), source.stem)
+    code = translate(source.read_text(encoding="utf-8"), source.stem,
+                     root=root or path)
     target = path / "src/lib.rs"
     if not target.exists() or target.read_text(encoding="utf-8") != code:
         target.write_text(code, encoding="utf-8")
