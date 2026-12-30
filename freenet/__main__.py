@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from subprocess import CalledProcessError
 import sys
+from tempfile import TemporaryDirectory
 from typing import get_args
 
 from . import Client, NodeError, ProtocolError, TransportError
@@ -43,13 +44,63 @@ def _create(args: argparse.Namespace) -> None:
                       source=source))
 
 
+def _output(args: argparse.Namespace, project: bool) -> Path:
+    source: Path = args.source
+    output: Path
+    if args.output is not None:
+        output = args.output
+    elif project:
+        directory = source
+        if directory.name in ("", ".."):
+            directory = source.resolve()
+        output = directory.with_name(directory.name + ".wasm")
+    else:
+        output = source.with_suffix(".wasm")
+    if not output.parent.is_dir():
+        raise ValueError(f"Create the output directory ({output.parent})")
+    if output.is_symlink():
+        raise ValueError(f"Choose an output path without a symlink ({output})")
+    if output.exists():
+        if not output.is_file() or source.samefile(output):
+            raise ValueError(f"Choose a different output file ({output})")
+        if output.suffix.lower() != ".wasm":
+            raise ValueError(f"Cannot replace a non-WASM file ({output})")
+        if not args.force:
+            raise FileExistsError(
+                f"Output already exists ({output}). Use --force or -o FILE."
+            )
+    return output
+
+
 def _build(args: argparse.Namespace) -> None:
-    if args.output.exists():
-        raise FileExistsError(f"Output already exists ({args.output})")
-    code = wasm.build(args.directory, profile=args.profile, locked=args.locked)
-    with args.output.open("xb") as file:
-        file.write(code)
-    print(f"{args.output} ({len(code)} bytes)")
+    source: Path = args.source
+    project = source.is_dir()
+    if project:
+        if args.kind or args.backend:
+            raise ValueError("Use --backend and --kind only with a .py file")
+    else:
+        if not source.is_file() or source.suffix != ".py":
+            raise ValueError(f"Supply a .py file or project folder ({source})")
+        if args.locked:
+            raise ValueError("Use --locked with a project folder")
+    output = _output(args, project)
+    if project:
+        code = wasm.build(source, profile=args.profile, locked=args.locked)
+    else:
+        kind = "delegate" if source.name == "delegate.py" else "contract"
+        code = wasm.build_file(source, backend=args.backend or "static",
+                               kind=args.kind or kind, profile=args.profile)
+    if args.force and output.exists():
+        # Check the destination again after Cargo runs.
+        _output(args, project)
+        with TemporaryDirectory(dir=output.parent) as tmp:
+            temp = Path(tmp) / "module.wasm"
+            temp.write_bytes(code)
+            temp.replace(output)
+    else:
+        with output.open("xb") as file:
+            file.write(code)
+    print(f"{output} ({len(code)} bytes)")
 
 
 async def _request(args: argparse.Namespace) -> None:
@@ -94,11 +145,19 @@ def main() -> None:
     init.add_argument("--kind", choices=("contract", "delegate"),
                       default="contract")
     init.add_argument("--source", type=Path, help="Read Python source text")
-    build = commands.add_parser("build", help="Build a trusted WASM project")
-    build.add_argument("directory", type=Path)
-    build.add_argument("-o", "--output", required=True, type=Path,
-                       help="Write to a new file")
-    build.add_argument("--locked", action="store_true")
+    build = commands.add_parser("build", help="Compile a .py file or project")
+    build.add_argument("source", type=Path,
+                       help="Python file or project folder")
+    build.add_argument("-o", "--output", type=Path,
+                       help="Write a .wasm file next to the source by default")
+    build.add_argument("--backend", choices=("static", "embedded"),
+                       help="Select a Python backend (default: static)")
+    build.add_argument("--kind", choices=("contract", "delegate"),
+                       help="Treat delegate.py as a delegate by default")
+    build.add_argument("--force", action="store_true",
+                       help="Replace an existing .wasm file")
+    build.add_argument("--locked", action="store_true",
+                       help="Require a current Cargo.lock in a project")
     build.add_argument("--profile", default="release",
                        choices=get_args(wasm.Profile))
     args = parser.parse_args()
