@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from typing import (Any, AsyncGenerator, Callable, Generic, Protocol, TypeVar,
 
 from . import wire
 from .subscriptions import Subscriptions
+from .transport import TransportError
 from .delegates import Delegates
 
 T = TypeVar("T")
@@ -131,17 +133,37 @@ class Client(Delegates, Subscriptions):
         )
 
     async def subscribe(
-        self, key: Key, *, summary: bytes = b""
+        self, key: Key, *, summary: bytes = b"", reconnect_attempts: int = 0,
     ) -> AsyncGenerator[wire.Response, None]:
-        """Yield the acknowledgement and then each notification."""
+        """Resume with a fresh snapshot after a transport failure."""
+        if type(reconnect_attempts) is not int or reconnect_attempts < 0:
+            raise ValueError("Use a nonnegative reconnect count")
         key = wire.decode_key(key)
         frame = wire.subscribe(key, summary)
-        async with aclosing(self.stream(frame)) as stream:
-            kind = "subscribe"
-            async for response in stream:
-                _check(response, kind, key)
-                yield response
-                kind = "notification"
+        acknowledged = False
+        for attempt in range(reconnect_attempts + 1):
+            try:
+                if acknowledged:
+                    # Reusing the original summary can replay a delta.
+                    async with self.get_and_subscribe(key) as sub:
+                        yield wire.Response("notification", key,
+                                            sub.initial.data)
+                        async for event in sub:
+                            yield event
+                else:
+                    async with aclosing(self.stream(frame)) as stream:
+                        async for response in stream:
+                            kind = ("notification" if acknowledged
+                                    else "subscribe")
+                            _check(response, kind, key)
+                            acknowledged = True
+                            yield response
+                return
+            except (TransportError, asyncio.TimeoutError):
+                if self._closed or attempt == reconnect_attempts:
+                    raise
+                await asyncio.sleep(0.1 * 2 ** min(attempt, 5))
+                self._ensure_open()
 
     @overload
     def contract(self, key: Key) -> Contract[bytes]: ...
@@ -226,6 +248,7 @@ class Contract(Generic[T]):
         self, *,
         summary: bytes = b"",
         initial: T | _Unset = _UNSET,
+        reconnect_attempts: int = 0,
         reduce: Callable[[T, bytes], T] | None = None,
     ) -> AsyncGenerator[T, None]:
         """Yield each new state. This operation does not fetch a snapshot.
@@ -234,7 +257,10 @@ class Contract(Generic[T]):
         Use contextlib.aclosing if you stop the loop early.
         """
         state = initial
-        events = self.client.subscribe(self.key, summary=summary)
+        options = {}
+        if reconnect_attempts:
+            options["reconnect_attempts"] = reconnect_attempts
+        events = self.client.subscribe(self.key, summary=summary, **options)
         async with aclosing(events):
             async for event in events:
                 if event.kind == "subscribe":

@@ -52,3 +52,20 @@ updates and returns the node's `was_subscribed` flag. A second call returns
 the SDK closes the socket and reports the error. To close without a reply,
 use `await sub.aclose()` or exit the context. Cancellation of a read also
 closes the socket. Other subscriptions stay open.
+
+## Resume a read after disconnection
+
+Use `client.subscribe(key, reconnect_attempts=3)` or
+`client[key].watch(reconnect_attempts=3)`. The default is zero retries.
+The limit applies to the entire iterator. Each retry waits at least
+0.1 seconds. The delay doubles up to 3.2 seconds.
+
+Before acknowledgement the SDK repeats the read-only subscription.
+After acknowledgement it requests a fresh state with a subscription
+and yields the state as a full notification before later changes. This
+resets a watch reducer. The snapshot can repeat a state. Intermediate
+events can be lost. Do not rely on exact event delivery across a gap.
+
+Only transport failures and timeouts trigger recovery. Protocol errors,
+node rejections and explicit close stop the iterator. Writes and combined
+PUT subscriptions never retry automatically.
