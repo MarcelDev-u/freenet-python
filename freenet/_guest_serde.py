@@ -241,6 +241,7 @@ class _Buffer:
         _check(count <= self.items)
         self.items -= count
         if kind == "map":
+            parent = self.key_parts
             tag = _plan(plan[1])[0]
             check = tag not in ("int", "str", "char", "bytes", "bool", "enum")
             seen = {}
@@ -251,9 +252,11 @@ class _Buffer:
                     self.key_parts = []
                 key = self.transfer(plan[1], entry[0] if write else None,
                                     depth - 1)
-                if self.key_parts is not None:
+                if check:
                     raw_key = _join(self.key_parts)
-                    self.key_parts = None
+                    self.key_parts = parent
+                    if parent is not None:
+                        parent.append(raw_key)
                     if raw_key in seen:
                         _check(self.rust and not write)
                         key = seen[raw_key]

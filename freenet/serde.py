@@ -146,6 +146,15 @@ class _Budget:
         assert self.key_parts is not None
         self.key_parts.append(raw)
 
+    def finish_key(self, parent: list[bytes] | None) -> bytes:
+        # A map inside a key must contribute to that key's bytes.
+        assert self.key_parts is not None
+        raw = b"".join(self.key_parts)
+        self.key_parts = parent
+        if parent is not None:
+            parent.append(raw)
+        return raw
+
     def reserve(self, count: int) -> None:
         if count > self.remaining:
             raise ValueError("Bincode item limit exceeded")
@@ -223,15 +232,15 @@ class _Writer(_Budget):
             expect(dict)
             self.reserve(len(value))
             self.length(len(value))
+            parent = self.key_parts
             check = _track_key(data[0])
             seen: set[bytes] = set()
             for key, obj in value.items():
                 if check:
                     self.key_parts = []
                 child(data[0], key)
-                if self.key_parts is not None:
-                    raw_key = b"".join(self.key_parts)
-                    self.key_parts = None
+                if check:
+                    raw_key = self.finish_key(parent)
                     if raw_key in seen:
                         raise ValueError("Duplicate encoded bincode key")
                     seen.add(raw_key)
@@ -312,15 +321,15 @@ class _Reader(_Budget):
             length = self.number()
             self.reserve(length)
             result = {}
+            parent = self.key_parts
             check = _track_key(data[0])
             keys: dict[bytes, Any] = {}
             for _ in range(length):
                 if check:
                     self.key_parts = []
                 key = child(data[0])
-                if self.key_parts is not None:
-                    raw_key = b"".join(self.key_parts)
-                    self.key_parts = None
+                if check:
+                    raw_key = self.finish_key(parent)
                     if raw_key in keys:
                         if not self.rust:
                             raise ValueError("Duplicate encoded bincode key")
