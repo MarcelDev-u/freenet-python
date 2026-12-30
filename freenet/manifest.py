@@ -6,10 +6,56 @@ import json
 
 @dataclass(frozen=True)
 class DelegateManifest:
-    manifest_version: int
-    lifecycle: tuple[str, ...]
-    capabilities: tuple[str, ...]
-    wakeups: tuple[tuple[str, int], ...]
+    manifest_version: int = 1
+    lifecycle: tuple[str, ...] = ()
+    capabilities: tuple[str, ...] = ()
+    wakeups: tuple[tuple[str, int], ...] = ()
+
+    def __post_init__(self):
+        if (type(self.manifest_version) is not int
+                or not 1 <= self.manifest_version <= 65535):
+            raise ValueError("Invalid manifest version")
+        for field, names in (("lifecycle", ("installed", "node_started")),
+                             ("capabilities", ("background",))):
+            values = tuple(getattr(self, field))
+            if any(v not in (*names, "unknown") for v in values):
+                raise ValueError(f"Unknown {field} entry")
+            object.__setattr__(self, field, values)
+        entries = []
+        for tag, secs in self.wakeups:
+            if (not isinstance(tag, str) or type(secs) is not int
+                    or not 0 <= secs < 2 ** 64):
+                raise ValueError("Invalid wakeup")
+            entries.append((tag, secs))
+        object.__setattr__(self, "wakeups", tuple(entries))
+
+    def to_bytes(self) -> bytes:
+        """Encode a compact UTF-8 manifest for the Rust SDK."""
+        data: dict[str, object] = {
+            "manifest_version": self.manifest_version,
+            "lifecycle": self.lifecycle,
+            "capabilities": self.capabilities,
+        }
+        if self.wakeups:
+            data["wakeups"] = [dict(tag=t, every_secs=n)
+                               for t, n in self.wakeups]
+        raw = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        return _bounded(raw.encode())
+
+    @staticmethod
+    def from_bytes(data: bytes) -> "DelegateManifest":
+        """Read a manifest payload without a WASM section header."""
+        return _decode(_bounded(data))
+
+    def attach(self, code: bytes) -> bytes:
+        """Append a manifest to a raw module that does not have one."""
+        if inspect_manifest(code) is not None:
+            raise ValueError("Duplicate delegate manifest")
+        section = b"\x10freenet-manifest" + self.to_bytes()
+        n = len(section)
+        # A manifest section fits in two unsigned LEB128 bytes.
+        size = bytes([n]) if n < 128 else bytes([128 | (n & 127), n >> 7])
+        return code + b"\0" + size + section
 
     def effective_wakeups(self) -> dict[str, int]:
         """Return at most four distinct tags and their intervals in seconds."""
@@ -33,6 +79,12 @@ class DelegateManifest:
 
     def wants_wakeups(self) -> bool:
         return bool(self.effective_wakeups())
+
+
+def _bounded(data: bytes) -> bytes:
+    if len(data) > 4096:
+        raise ValueError("Delegate manifest exceeds 4096 bytes")
+    return data
 
 
 def _object(pairs):

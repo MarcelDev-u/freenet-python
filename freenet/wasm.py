@@ -10,6 +10,7 @@ from typing import Literal
 
 from . import manifest
 
+DelegateManifest = manifest.DelegateManifest
 inspect_manifest = manifest.inspect_manifest
 
 
