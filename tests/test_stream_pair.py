@@ -76,6 +76,29 @@ class PairTests(unittest.IsolatedAsyncioTestCase):
             sender.send_chunk(b"ab")
         self.assertEqual([x async for x in stream], [b"ab"])
 
+    async def test_busy_reader_rejects_throw(self):
+        handle, sender = ws_stream_pair(StreamHeader(1, 2, "raw"))
+        stream = handle.into_stream()
+        task = asyncio.create_task(anext(stream))
+        await asyncio.sleep(0)
+        with self.assertRaises(RuntimeError):
+            await stream.athrow(ValueError())
+        try:
+            sender.send_chunk(b"ab")
+        finally:
+            sender.close()
+            result = await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(result, [b"ab"])
+        await stream.aclose()
+
+    async def test_throw_before_read(self):
+        handle, sender = ws_stream_pair(StreamHeader(1, 2, "raw"))
+        stream = handle.into_stream()
+        with self.assertRaises(ValueError):
+            await stream.athrow(ValueError())
+        with self.assertRaises(StreamError):
+            sender.send_chunk(b"ab")
+
     async def test_lengths(self):
         for size, n, kind in [(0, 0, None), (1, 1, None),
                               (1, CHUNK_SIZE + 1, None),
