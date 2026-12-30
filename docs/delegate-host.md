@@ -2,7 +2,9 @@
 
 Add a third argument to `process` to access the host. The first two
 arguments contain the application message and delegate parameters as
-bytes. One- and two-argument hooks still work.
+bytes. One- and two-argument hooks still work. Generated delegates
+reject incoming contexts of 409600 bytes or more before the hook
+can read secrets, write data or send a reply.
 
 This example stores a value for one web app. Register the delegate with
 the trusted app's raw 32-byte contract ID as its parameters. A native
