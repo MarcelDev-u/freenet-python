@@ -26,9 +26,23 @@ def _key_tag(schema):
     raise ValueError("Invalid or recursive JSON key schema")
 
 
+class _RepeatedKeys:
+    def __init__(self, pairs):
+        self.pairs = pairs
+
+
+def map_or_record(pairs):
+    # Check each value before a later key can replace it.
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        return _RepeatedKeys(pairs)
+    return result
+
+
 class Transfer:
-    def __init__(self, write, items):
+    def __init__(self, write, items, rust):
         self.write = write
+        self.rust = rust
         self.remaining = items
 
     def reserve(self, count):
@@ -51,7 +65,7 @@ class Transfer:
                 _check(type(value) is Some)
                 value = value.value
             item = child(plan[1], value)
-            _check(item is not None)
+            _check(item is not None or (self.rust and write))
             if not write and kind == "wrapped":
                 return Some(item)
             return item
@@ -129,11 +143,16 @@ class Transfer:
                 return result
             return plan[3](result)
         if kind == "map":
-            _check(type(value) is dict)
+            if not write and self.rust and type(value) is _RepeatedKeys:
+                entries = value.pairs
+                self.reserve(len(entries))
+            else:
+                _check(type(value) is dict)
+                self.reserve(len(value))
+                entries = value.items()
             tag = _key_tag(plan[1])
-            self.reserve(len(value))
             result = {}
-            for key, item in value.items():
+            for key, item in entries:
                 if not write and tag == "int":
                     _check(0 < len(key) <= 40)
                     key = _json_int_key(key, False)

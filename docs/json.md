@@ -84,7 +84,7 @@ fixed arrays and guest declarations. JSON has these additional rules.
 
 - A record is an object. Its field names are case-sensitive. Extra
   fields are ignored. Missing optional fields become `None`. Other
-  fields are required. Duplicate keys cause an error. You can also read a
+  fields are required. Duplicate keys cause an error by default. You can also read a
   record from an array in field order. Include all fields in the array.
   Use `null` for an absent optional field.
 - An enum member uses its name. For `Variants`, use an empty record for
@@ -124,7 +124,7 @@ fixed arrays and guest declarations. JSON has these additional rules.
 - Bytes use an array of unsigned integers
   from 0 to 255. Tuples and lists use arrays.
 - JSON uses `null` for an absent option and for the unit value.
-  The encoder rejects `Some(None)` because the decoder cannot recover
+  By default the encoder rejects `Some(None)` because the decoder cannot recover
   the distinction. Use Bincode to preserve both states.
 - Use finite floats and integers in range. A decimal fraction or exponent
   is invalid in an integer field. Floating-point text and rounding can
@@ -139,3 +139,27 @@ The codec checks those limits when it converts the parsed tree. The
 parser can allocate the tree before the checks. The guest parser also
 limits JSON nesting to 128 levels. Set `max_bytes`, `max_items` and
 `max_depth` on the codec to fit your application and WASM memory.
+
+
+## Migrate data from Rust
+
+The default is `compatibility="strict"`. Set `compatibility="rust"`
+on a typed codec to match two additional Rust behaviors on the desktop
+and in PocketPy.
+
+```python
+from freenet import JsonEncoder
+from freenet.serde import Option, Some, U8
+
+counts = JsonEncoder(dict[str, U8], compatibility="rust")
+assert counts.decode(b'{"x":1,"x":2}') == {"x": 2}
+
+choice = JsonEncoder(Option[Option[U8]], compatibility="rust")
+assert choice.encode(Some(None)) == b"null"
+assert choice.decode(b"null") is None
+```
+
+All map entries count toward the item limit. The decoder checks each
+value and keeps the last value for a repeated key. Duplicate record
+fields still cause an error. JSON cannot distinguish `Some(None)` from
+`None` on input. Use bincode if you must keep that distinction.

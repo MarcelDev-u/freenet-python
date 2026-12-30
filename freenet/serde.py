@@ -305,12 +305,16 @@ class BincodeEncoder(Generic[T]):
     """Encode and decode one complete value with a trusted schema."""
 
     def __init__(self, schema: type[T], *, max_bytes: int = 64 * 1024**2,
-                 max_items: int = 1_000_000, max_depth: int = 64):
+                 max_items: int = 1_000_000, max_depth: int = 64,
+                 compatibility: str = "strict"):
         if not all(type(n) is int and n >= 0
                    for n in (max_bytes, max_items, max_depth)):
             raise ValueError("Use nonnegative integer limits")
         if not 1 <= max_depth <= 128:
             raise ValueError("Supply a depth from 1 to 128")
+        if compatibility not in ("strict", "rust"):
+            raise ValueError("Use strict or rust compatibility")
+        self._rust = compatibility == "rust"
         self._schema = _plan(schema, {})
         self._bytes = max_bytes
         self._items = max_items
@@ -328,7 +332,7 @@ class BincodeEncoder(Generic[T]):
             raise ValueError("Bincode byte limit exceeded")
         reader = _Reader(data, self._items)
         value = reader.read(self._schema, self._depth)
-        if reader.pos != len(data):
+        if not self._rust and reader.pos != len(data):
             raise ValueError("Unexpected trailing bytes")
         return value
 
@@ -408,16 +412,18 @@ class JsonEncoder(Generic[T]):
     """Use the field names and types of a Rust JSON record."""
 
     def __init__(self, schema: type[T], *, max_bytes: int = 64 * 1024**2,
-                 max_items: int = 1_000_000, max_depth: int = 64):
+                 max_items: int = 1_000_000, max_depth: int = 64,
+                 compatibility: str = "strict"):
         self._spec = BincodeEncoder(schema, max_bytes=max_bytes,
-                                    max_items=max_items, max_depth=max_depth)
+                                    max_items=max_items, max_depth=max_depth,
+                                    compatibility=compatibility)
 
     def encode(self, value: T) -> bytes:
         from .api import _encode_json
         from ._json_codec import Transfer
         spec = self._spec
-        tree = Transfer(True, spec._items).visit(spec._schema, value,
-                                                 spec._depth)
+        transfer = Transfer(True, spec._items, spec._rust)
+        tree = transfer.visit(spec._schema, value, spec._depth)
         data = _encode_json(tree)
         if len(data) > spec._bytes:
             raise ValueError("JSON byte limit exceeded")
@@ -425,16 +431,16 @@ class JsonEncoder(Generic[T]):
 
     def decode(self, data: bytes) -> T:
         from .api import _decode_json
-        from ._json_codec import Transfer
+        from ._json_codec import Transfer, map_or_record
         spec = self._spec
         if not isinstance(data, bytes):
             raise TypeError("Supply bytes")
         if len(data) > spec._bytes:
             raise ValueError("JSON byte limit exceeded")
         try:
-            tree = _decode_json(data, object_pairs_hook=_unique,
-                                parse_int=_token)
+            hook = map_or_record if spec._rust else _unique
+            tree = _decode_json(data, object_pairs_hook=hook, parse_int=_token)
         except RecursionError as exc:
             raise ValueError("JSON nesting limit exceeded") from exc
-        return Transfer(False, spec._items).visit(spec._schema, tree,
-                                                  spec._depth)
+        transfer = Transfer(False, spec._items, spec._rust)
+        return transfer.visit(spec._schema, tree, spec._depth)
