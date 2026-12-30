@@ -124,7 +124,7 @@ _RUN = r"""
                 std::slice::from_raw_parts(ptr, n as usize).to_vec(),
             _ => return None,
         };
-        output.push(ApplicationMessage::new(data).processed(true).into());
+        output.push(ApplicationMessage::new(data)CONTEXT.processed(true).into());
     }
     Some(output)
 }
@@ -270,6 +270,9 @@ def translate(fn: ast.FunctionDef) -> str:
     guest, arms = _methods(callbacks)
     run = _RUN.replace("METHODS", arms).replace(
         "NO_REPLY", "-2 => return Some(output)," if callbacks else "")
+    context = ("" if callbacks else
+               ".with_context(_inbound.get_context()?.clone())")
+    run = run.replace("CONTEXT", context)
     run = run.replace("FAILURE", events.POCKET_FAILURE)
     if not callbacks:
         run = 'if _input.kind != b"application" { return Some(output); }' + run

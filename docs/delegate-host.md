@@ -211,8 +211,10 @@ def process(data, params, ctx, event):
     return None
 ```
 
-Each outgoing application message has `processed=True`. A byte return
-and a one-argument `reply` both use an empty context. A reply context
+Each outgoing application message has `processed=True`. Hooks with two
+or three arguments keep the incoming application context in the reply.
+In a four-argument hook, a byte return and a one-argument `reply` both
+use an empty context. A reply context
 does not change the delegate's working context. Core can replace context
 when it routes the batch. The compiled guest tests check the messages
 before Core processes them.
