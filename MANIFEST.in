@@ -1,6 +1,7 @@
 include docs/*.md
 include tests/*.py
 include tests/*.json
+include tests/bincode.rs
 include tests/*.cjs
 include check.yml.example
 include RELEASE.md
