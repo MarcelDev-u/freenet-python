@@ -141,6 +141,46 @@ limits JSON nesting to 128 levels. Set `max_bytes`, `max_items` and
 `max_depth` on the codec to fit your application and WASM memory.
 
 
+## Preserve exact values and their source
+
+Python and Rust clients can round the same JSON number to different
+binary floats. Even with `compatibility="rust"`, a comparison near a
+limit can give different results. This matters when clients calculate
+a value independently. Nodes that run the same WASM contract use the
+parser in that contract.
+
+For a fixed unit, store an integer count of the smallest unit you need.
+For example, store PLN 12.30 as 1230 groszy. Specify the currency, scale,
+integer range and rounding rule in the schema.
+
+```python
+from freenet import JsonEncoder
+from freenet.serde import I64
+
+amount = JsonEncoder(I64)
+assert amount.encode(1230) == b"1230"
+```
+
+For decimal calculations in a Python client, construct `Decimal` from
+the original text. Set the precision and rounding rule for the calculation.
+To send the result, use a scaled integer or a string with a format that
+both sides enforce. For example, require exactly two fractional digits
+for PLN. The string codec alone does not enforce that rule.
+
+```python
+from decimal import Decimal
+from freenet import JsonEncoder
+
+value = Decimal("12.30")
+assert JsonEncoder(str).encode(format(value, "f")) == b'"12.30"'
+```
+
+If you need to trace a value to its source, keep the original input bytes,
+the source ID and the version of the conversion rules. For signed data,
+keep the signature and verify it against the original signed bytes.
+A rounded value alone cannot show how you got it.
+
+
 ## Migrate data from Rust
 
 The default is `compatibility="strict"`. Set `compatibility="rust"`
