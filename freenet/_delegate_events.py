@@ -295,6 +295,7 @@ impl DelegateInterface for PythonDelegate {
         ctx: &mut DelegateCtx, params: Parameters<'static>,
         origin: Option<MessageOrigin>, inbound: InboundDelegateMsg,
     ) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
+        check_context(&inbound)?;
         let Some(input) = Event::read(&inbound) else {
             return Ok(Vec::new());
         };
