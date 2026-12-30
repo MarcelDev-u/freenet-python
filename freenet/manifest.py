@@ -109,6 +109,15 @@ def _fields(root):
     return result
 
 
+def _check_depth(value, depth=1):
+    if isinstance(value, (list, _Object)):
+        if depth >= 127:
+            raise ValueError("Too many nested manifest fields")
+        for item in value:
+            child = item[1] if isinstance(value, _Object) else item
+            _check_depth(child, depth + 1)
+
+
 def _integer(token):
     if token == "-0" or len(token) > 20:
         return float(token)
@@ -124,6 +133,8 @@ def _decode(data: bytes) -> DelegateManifest:
         root = json.loads(data.decode(), object_pairs_hook=_Object,
                           parse_constant=_invalid, parse_int=_integer)
         info = _fields(root)
+        for value in info.values():
+            _check_depth(value)
         # Rust skips unknown root values before it checks the lists.
         json.dumps(info, ensure_ascii=False, allow_nan=False).encode()
     except RecursionError as exc:

@@ -30,6 +30,18 @@ CASES = [
 
 
 class ManifestInputTests(unittest.TestCase):
+    def test_depth(self):
+        for field in (b"lifecycle", b"capabilities", b"wakeups", b"future"):
+            prefix = b'{"manifest_version":1,"' + field + b'":'
+            valid = prefix + b"[" * 126 + b"]" * 126 + b"}"
+            DelegateManifest.from_bytes(valid)
+            raw = prefix + b"[" * 127 + b"]" * 127 + b"}"
+            if field == b"future":
+                DelegateManifest.from_bytes(raw)
+            else:
+                with self.assertRaises(ValueError):
+                    DelegateManifest.from_bytes(raw)
+
     def test_entries(self):
         for raw in CASES[:2]:
             self.assertEqual(DelegateManifest.from_bytes(raw),
