@@ -69,3 +69,57 @@ the optional delta. Check for `None` because a delta can be empty.
 
 The typed `item.watch()` stream raises `DeltaError` on a related update.
 It cannot use the dependency data as the main state.
+
+## Write related hooks in Python
+
+Both Python backends support three optional hooks. Add them to the
+[maximum register](static.md#write-a-contract) in `contract.py`. In this
+example, the parameters hold the raw instance ID of a second register.
+Both registers use one byte for a state or a delta.
+
+```python
+def related_keys(state, parameters):
+    return parameters
+
+def validate_related(state, key, data):
+    return len(data) == 1
+
+def update_related(state, key, data, delta):
+    return max(state, data) if len(data) == 1 else b""
+```
+
+Rebuild the module with `code = wasm.build(project)`. Supply an open
+client and the handle of a second register that uses raw bytes.
+
+```python
+async def publish_register(client, code, other):
+    current = await other.read()
+    item = await client.deploy(code, b"a", parameters=other.key,
+                               related={other.key: current})
+    await item.update_related(other.key, current)
+    return await item.read()
+```
+
+Each hook can take the parameter bytes as its last argument. The key is
+a raw 32-byte instance ID. Use these rules for each hook.
+
+- `related_keys` returns the required IDs as one byte string. Concatenate
+  several IDs with `+`. The length must be a multiple of 32. The wrapper
+  asks Core for missing states in sorted ID order, once per distinct ID in
+  each validation call. Core controls retrieval. An empty state is present.
+  The wrapper ignores extra IDs during validation and rejects updates for
+  IDs outside the list. Return `b""` to select no IDs.
+- `validate_related` checks each selected full state against the main
+  state. Return a Boolean. Without `related_keys`, this hook checks all
+  supplied entries and cannot detect an omitted ID. Without
+  `validate_related`, the wrapper checks only the required IDs for presence.
+- `update_related` returns the next main state. The wrapper calls
+  `validate_related` first for a full related state. A combined message
+  uses the full state. For a delta, `delta` is true and the hook must
+  check the bytes itself. The wrapper checks every result with `validate`.
+  Here an invalid delta produces an empty result that `validate` rejects.
+  Without `update_related`, the wrapper rejects related updates.
+
+The wrapper does not retain related states between calls or subscribe
+to changes. A related ID alone does not prove who supplied the data.
+Use contract rules to check the data before you accept it.

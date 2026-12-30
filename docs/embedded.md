@@ -42,8 +42,9 @@ at `b"c"`.
 The update hook gets the current state, the incoming bytes and a Boolean
 that identifies a delta. A complete state must pass validation. For a
 combined state and delta, the wrapper uses the state. An empty delta
-makes no change. The wrapper validates each result and rejects related
-updates. This example uses the state as its own summary.
+makes no change. The wrapper validates each result. Define
+[related hooks](related.md#write-related-hooks-in-python) to check
+dependencies and accept related updates.
 
 ## Create a delegate
 
