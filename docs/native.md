@@ -1,31 +1,59 @@
 # Use a native session
 
-Use `NativeSession` when you have a bincode 1 codec for the Rust
-`freenet-stdlib` 0.12.4 protocol. The session opens one native WebSocket.
-It does not accept FlatBuffers requests.
+Use the bundled `freenet.bincode` codec for the native client protocol
+of `freenet-stdlib` 0.12.4. The codec uses bincode 1 with fixed-width
+integers. It runs in Python. You do not need Cargo or a Rust extension
+for the codec.
 
-This example sends a connected peers query. The node can deny the query.
-The program prints the response size or the error kind.
+This example reads contract state from one native WebSocket. Supply a
+Base58 contract key. The caller must match each reply to its request.
 
 ```python
 import asyncio
-from struct import pack
+import os
 
-from freenet import NativeSession
-from freenet.errors import NativeError
+from freenet import NativeSession, bincode, decode_key
 
 
 async def main():
-    async with NativeSession() as session:
-        await session.send(pack("<II", 4, 0))
-        try:
-            print(len(await session.recv()))
-        except NativeError as error:
-            print(error.kind)
+    key = decode_key(os.environ["CONTRACT_KEY"])
+    async with NativeSession(token=os.getenv("FREENET_TOKEN")) as session:
+        await session.send(bincode.get(key))
+        reply = await session.recv(decode=bincode.decode)
+        if reply.kind != "get" or reply.key != key:
+            raise ValueError("Unexpected GET reply")
+        print(len(reply.data))
 
 
 asyncio.run(main())
 ```
+
+## Select a request
+
+| Operation | Functions in `freenet.bincode` |
+| --- | --- |
+| Contract | `put`, `get`, `update`, `subscribe`, `unsubscribe` |
+| Delegate | `register`, `messages`, `unregister` |
+| Node | `connected_peers`, `subscription_info`, `diagnostics`, `neighbor_hosting` |
+| Session | `authenticate`, `disconnect`, `close` |
+
+- Contract functions use the same arguments as `wire`. For `put`, use
+  `related={key: None}` to mark a missing state. For `subscribe`, the
+  default `None` omits the summary. Use `b""` for an empty summary.
+- For `update`, pass `code_hash=reply.code_hash` from the matching GET.
+  The decoder checks returned code against the hash and instance ID.
+- A subscription reply has a `subscribed` flag. An unsubscribe reply has
+  a `was_subscribed` flag. A missing contract raises `ContractNotFound`.
+- Delegate functions use the types in [the delegate guide](delegates.md).
+  The codec accepts application messages, prompts and context changes.
+  The node handles internal delegate events. It can reject user replies.
+  An unregister request can return a reply with `kind == "ok"`.
+- A query returns a `QueryResponse`. Its `kind` matches the function name.
+  Its `report` contains the same fields as [the node API](node.md).
+- Use the session methods to close a connection. The codec functions
+  only produce bytes.
+
+## Raw requests and streaming
 
 - `await session.send(request, encode=encoder)` calls `encoder(request)`.
   The encoder must return a complete serialized `ClientRequest` as bytes.
@@ -48,6 +76,6 @@ The response limit applies to the complete serialized result. Chunks must
 arrive in order without messages from another stream between them.
 
 Use `contextlib.aclosing(session.recv_stream())` if you stop a read early.
-An incomplete read, cancellation during a transfer, or a protocol error
+An incomplete read, cancellation during a transfer, or a stream error
 closes the connection. Discard partial output. Do not retry a write until
 you check its effect. Use a new session to reconnect.
