@@ -19,6 +19,11 @@ ERR_INVALID_WASM = -23
 ERR_STORE_FAILED = -24
 
 
+def update_validates(hook):
+    """Tell the compiler that successful updates always yield valid states."""
+    return hook
+
+
 def pack(*values):
     """Prefix each byte string with a four-byte little-endian length."""
     chunks = []
@@ -170,6 +175,20 @@ class Update:
         self.state = state
         self.delta = delta
 
+    def size(self):
+        """Count payload bytes including any related contract ID."""
+        total = 0
+        for field in (self.related_to, self.state, self.delta):
+            if field is not None:
+                total += len(field)
+        return total
+
+    def unwrap_delta(self):
+        """Return a local delta or reject any other update variant."""
+        if self.related_to is not None or self.state is not None:
+            raise InvalidUpdate()
+        return self.delta
+
 
 class Requirements:
     """A request for related states before the update can finish."""
@@ -285,6 +304,12 @@ class Deser(ContractError):
 
 class InvalidUpdate(ContractError):
     tag = 1
+
+
+class InvalidUpdateWithInfo(InvalidUpdate):
+    """Preserve the reason field even when the reason is empty."""
+
+    tag = 2
 
 
 class InvalidState(ContractError):

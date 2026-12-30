@@ -204,6 +204,7 @@ def translate(source: str, kind: str) -> str:
     if len(source.encode()) > 2 ** 20:
         raise ValueError("Supply at most 1 MiB of Python source")
     tree = ast.parse(source)
+    marker = _hooks.take_marker(tree, kind)
     signatures = _batch.signatures(tree, kind)
     dynamic = kind == "contract" and _validation.enabled(tree)
     if dynamic:
@@ -232,7 +233,7 @@ def translate(source: str, kind: str) -> str:
             raise ValueError("Use one related validation interface")
         wrapper = _hooks.contract(
             found, update=_batch.UPDATE if batch else "",
-            validation=_validation.BODY if dynamic else "")
+            validation=_validation.BODY if dynamic else "", marker=marker)
         if dynamic:
             wrapper += _validation.HELPERS
     else:

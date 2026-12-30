@@ -41,6 +41,27 @@ class DelegateTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             abi.encode_outbound(abi.ContractRequest("get", ID, processed=1))
 
+    def test_context(self):
+        message = abi.UserInputResponse(1, b"", b"a")
+        limit = abi.MAX_CONTEXT
+        last = abi.append_context(message, bytes(limit - 2))
+        self.assertEqual(len(abi.get_context(last)), limit - 1)
+        self.assertEqual(abi.get_context(message), b"a")
+        self.assertEqual(abi.get_context(abi.with_context(last, b"")), b"")
+        with self.assertRaises(ValueError):
+            abi.append_context(last, b"x")
+        with self.assertRaises(ValueError):
+            abi.with_context(message, bytes(limit))
+        for value in (abi.Installed(), abi.NodeStarted(),
+                      abi.WakeupFired(b"x"),
+                      abi.ContextUpdated(b"data"),
+                      abi.RequestUserInput(1, b"null", ())):
+            self.assertIsNone(abi.get_context(value))
+            with self.assertRaises(ValueError):
+                abi.with_context(value, b"x")
+            with self.assertRaises(ValueError):
+                abi.append_context(value, b"x")
+
     def test_bad_input(self):
         cases = [
             (abi.decode_origin, pack("<I", 2) + ID),
@@ -80,9 +101,10 @@ class DelegateTests(unittest.TestCase):
                             root / "src/main.rs")
             frames = json.loads(subprocess.check_output(
                 ["cargo", "run", "--quiet"], cwd=root))
+        changed, replaced, flags = frames[4:]
         groups = []
         for name, items in zip(("inbound", "outbound", "origin", "result"),
-                               frames, strict=True):
+                               frames[:4], strict=True):
             decode = getattr(abi, "decode_" + name)
             encode = getattr(abi, "encode_" + name)
             group = []
@@ -108,3 +130,13 @@ class DelegateTests(unittest.TestCase):
         self.assertEqual(results, [tuple(actions),
                                    abi.DelegateError("deser", "bad"),
                                    abi.DelegateError("other", "ż")])
+
+        self.assertEqual([abi.processed(value) for value in actions], flags)
+        for event, raw in zip(events, changed, strict=True):
+            if abi.get_context(event) is not None:
+                event = abi.append_context(event, b"*")
+            self.assertEqual(abi.encode_inbound(event), bytes(raw))
+        for action, raw in zip(actions, replaced, strict=True):
+            if abi.get_context(action) is not None:
+                action = abi.with_context(action, b"*")
+            self.assertEqual(abi.encode_outbound(action), bytes(raw))

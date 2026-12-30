@@ -45,9 +45,44 @@ Use `static` for small modules, `embedded` for bounded expressions or
 `pocketpy` for loops and Python packages. Each supports a subset of Python.
 Rust is optional if you already have compiled modules.
 
-The low-level `wire.update` function now requires `code_hash`. Use
-`wire.code_hash(code)` with the raw WASM bytes. The high-level client
-can fetch the code and cache the verified hash automatically.
+If you have the code hash and parameters, create a complete key.
+The client can then update the contract without downloading the code.
+
+```python
+from freenet import ContractKey
+
+async def update(client, code_hash, parameters, state):
+    key = ContractKey.from_hash(code_hash, parameters)
+    await client[key].write(state)
+    return key.address
+```
+
+Supply the raw 32-byte code hash or its Base58 form. Use
+`ContractKey.from_code(code, parameters)` if you have the WASM bytes.
+With an existing instance ID and code hash, `ContractKey(instance, digest)`
+accepts two 32-byte values. This constructor cannot verify their relation.
+Two keys with the same instance ID compare equal, as in Rust.
+Both `wire.update` and `bincode.update` accept a complete key. For an
+instance ID alone, pass `code_hash=` to these low-level functions. The
+high-level client can fetch and cache the missing hash automatically.
+
+## Upgrade from 0.2.0.dev8
+
+- Use `TypedContract` or `Field.as_contract` for a single state without
+  record headers. Keep `Contract` for existing named records. These
+  state formats are different.
+- Use `Vector` for lists of components. An incoming state supplies its
+  first element to each child. Python rejects an empty incoming list
+  for a nonempty target and reports errors from child summaries.
+  The Rust 0.12.4 vector adapter indexes the first element directly
+  and ignores errors from child summaries.
+- Use `responses.decode` to retain code hashes and negative subscription
+  replies. The default client still raises an error on rejection.
+- Pass `first_complete=True` to `NativeSession.recv` if a short reply
+  can take priority over an earlier stream. The default order is the
+  order of the first frames.
+- Use `@update_validates` only if the update hook checks the full
+  resulting state. See `docs/single-file.md` before you enable it.
 
 ## Upgrade from 0.2.0.dev6
 

@@ -19,6 +19,7 @@ def translate(source: str, kind: str, path: Path) -> str | None:
     runtime = _hints.runtime(source)
     if runtime != source:
         tree = ast.parse(runtime, filename=str(path))
+    _hooks.take_marker(tree, kind)
     signatures = _batch.signatures(tree, kind)
     found = set()
     for fn in tree.body:

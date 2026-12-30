@@ -3,6 +3,8 @@
 import ast
 from collections.abc import Container
 
+from . import _validation
+
 
 def rust_stub(fn: ast.FunctionDef) -> bool:
     """A single ellipsis selects a Rust implementation for this hook."""
@@ -37,13 +39,53 @@ SIGNATURES: dict[str, dict[str, tuple[str, ...]]] = {
 PREDICATES = {"validate", "validate_related"}
 
 
+def take_marker(tree: ast.Module, kind: str) -> bool:
+    """Consume only a direct import and decorator on the update hook."""
+    name = "update_validates"
+    imported = False
+    for node in tree.body.copy():
+        if (isinstance(node, ast.ImportFrom) and not node.level
+                and node.module == "freenet.guest"):
+            for item in node.names.copy():
+                if item.name == name:
+                    if item.asname:
+                        raise ValueError("Import update_validates directly")
+                    imported = True
+                    node.names.remove(item)
+            if not node.names:
+                tree.body.remove(node)
+    if not imported:
+        return False
+
+    hooks = [fn for fn in tree.body if isinstance(fn, ast.FunctionDef)]
+    marked = False
+    for fn in hooks:
+        if not any(isinstance(dec, ast.Name) and dec.id == name
+                   for dec in fn.decorator_list):
+            continue
+        if (kind != "contract" or len(fn.decorator_list) != 1
+                or fn.name not in {"update", "update_batch"}):
+            raise ValueError("Use @update_validates on update or "
+                             "update_batch only")
+        fn.decorator_list.clear()
+        marked = True
+    related = {"related_keys", "validate_related"}
+    if marked and (_validation.enabled(tree)
+                   or any(fn.name in related for fn in hooks)):
+        raise ValueError("update_validates requires local validation "
+                         "without related contracts")
+    return marked
+
+
 def contract(hooks: Container[str], *, update: str = "",
-             validation: str = "") -> str:
+             validation: str = "", marker: bool = False) -> str:
     """Supply defaults only for the hooks the author omitted."""
     wrapper = CONTRACT
     if not validation:
         wrapper += _DEPENDENCIES
-    wrapper += ("" if update else _APPLY) + _VALIDATE
+    wrapper += "" if update else _APPLY
+    wrapper += "#[contract(update_validates)]" if marker else "#[contract]"
+    wrapper += _VALIDATE
     wrapper += (validation or _VALIDATE_BODY) + _UPDATE_START
     wrapper += (update or _UPDATE) + _SUMMARY
     if validation and update:
@@ -133,7 +175,7 @@ _APPLY = """fn apply_related(
 """
 
 
-_VALIDATE = """#[contract]
+_VALIDATE = """
 impl ContractInterface for PythonContract {
     fn validate_state(
         parameters: Parameters<'static>, state: State<'static>,

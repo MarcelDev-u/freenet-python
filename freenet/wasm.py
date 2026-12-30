@@ -1,5 +1,6 @@
 """Create and build trusted Rust projects for Freenet."""
 
+from dataclasses import dataclass, field
 from importlib import import_module
 import json
 import os
@@ -9,6 +10,8 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from . import manifest
+from .delegates import DelegateKey
+from .wire import ContractKey
 
 DelegateManifest = manifest.DelegateManifest
 inspect_manifest = manifest.inspect_manifest
@@ -284,6 +287,45 @@ def _cargo(directory: Path, options: list[str], locked: bool,
     return code
 
 
+@dataclass(frozen=True, slots=True)
+class WrappedContract:
+    """Contract code and parameters with their computed instance key."""
+
+    code: bytes = field(compare=False, repr=False)
+    parameters: bytes = field(default=b"", compare=False, repr=False)
+    key: ContractKey = field(init=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.code, bytes) or not isinstance(
+                self.parameters, bytes):
+            raise TypeError("Expected bytes for contract code and parameters")
+        key = ContractKey.from_code(self.code, self.parameters)
+        object.__setattr__(self, "key", key)
+
+    @classmethod
+    def from_versioned(cls, data: bytes | Path,
+                       parameters: bytes = b"") -> "WrappedContract":
+        """Verify and unpack versioned code before deriving the key."""
+        code, _ = load_versioned(data)
+        return cls(code, parameters)
+
+    @classmethod
+    def from_raw(cls, data: bytes | Path) -> "WrappedContract":
+        """Read the parameter and code sections used by Contract::try_from."""
+        from .bincode import _Reply
+
+        frame = _Reply(data.read_bytes() if isinstance(data, Path) else data)
+        parameters = frame.blob()
+        return cls(frame.blob(), parameters)
+
+    def to_raw(self) -> bytes:
+        """Write parameters then code, each with a little-endian u64 length."""
+        from .bincode import _size
+
+        return b"".join((_size(self.parameters), self.parameters,
+                         _size(self.code), self.code))
+
+
 def pack_versioned(code: bytes, version: str = "0.0.1") -> bytes:
     """Add the Freenet API version and code hash to raw module bytes."""
     from .wire import code_hash
@@ -305,3 +347,39 @@ def load_versioned(data: bytes | Path) -> tuple[bytes, str]:
     if data[8:40] != code_hash(code):
         raise ValueError("Incorrect WASM code hash")
     return code, "0.0.1"
+
+
+@dataclass(frozen=True, slots=True)
+class WrappedDelegate:
+    """Bind a delegate module to the parameters that define its instance."""
+
+    code: bytes = field(repr=False)
+    parameters: bytes = field(default=b"", repr=False)
+    key: DelegateKey = field(init=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.code, bytes) or not isinstance(
+                self.parameters, bytes):
+            raise TypeError("Supply the module and parameters as bytes")
+        key = DelegateKey.from_code(self.code, self.parameters)
+        object.__setattr__(self, "key", key)
+
+    @classmethod
+    def from_raw(cls, data: bytes | Path,
+                 parameters: bytes = b"") -> "WrappedDelegate":
+        return cls(data.read_bytes() if isinstance(data, Path) else data,
+                   parameters)
+
+    @classmethod
+    def from_versioned(cls, data: bytes | Path,
+                       parameters: bytes = b"") -> "WrappedDelegate":
+        code, _ = load_versioned(data)
+        return cls(code, parameters)
+
+    def to_versioned(self) -> bytes:
+        """Write the module and its hash. Keep the parameters separate."""
+        return pack_versioned(self.code)
+
+    @property
+    def size(self) -> int:
+        return len(self.code) + len(self.parameters)

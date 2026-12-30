@@ -157,3 +157,45 @@ Decoders raise `ProtocolError` on malformed or trailing data. They
 reject contexts of 409600 bytes or more, inconsistent contract keys,
 duplicate related IDs and collections above one million entries.
 A valid delegate error is a return value.
+
+### Inspect and copy message contexts
+
+Use `abi.get_context(message)` for a routing context. Empty bytes mean
+an empty context. Wakeups, lifecycle events, prompts and context updates
+return `None`. A `ContextUpdated` action carries its new value in
+`action.context` independently of routing.
+
+```python
+read = abi.ContractRequest("get", bytes(32))
+first = abi.with_context(read, b"ticket")
+second = abi.append_context(first, b"-2")
+assert abi.get_context(second) == b"ticket-2"
+assert abi.get_context(read) == b""
+assert not abi.processed(second)
+```
+
+Both operations create a copy. They raise `ValueError` when a message
+has no routing context or the new length reaches `abi.MAX_CONTEXT`
+(409600 bytes). Use `abi.processed(action)` for outbound actions.
+Prompts and context updates always count as processed.
+
+## Identify a delegate secret
+
+Use `SecretsId.from_key(name)` to compute the ID of a byte key.
+Use `SecretsId.from_delegate(owner)` for a delegate namespace, where
+`owner` is a `DelegateKey`. This form has an empty key and uses the
+delegate instance ID as its hash. It differs from hashing an empty key.
+
+```python
+from freenet import BincodeEncoder, SecretsId
+
+item = SecretsId.from_key(b"preferences")
+codec = BincodeEncoder(SecretsId)
+assert codec.decode(codec.encode(item)) == item
+```
+
+The `address` property encodes the hash as Base58.
+`SecretsId.from_flatbuffers(frame)` reads a standalone `common.SecretsId`
+table. Both binary forms contain the key itself. Keep them out of logs.
+The ID does not grant access to the secret. Use the byte key with
+`ctx.get_secret` inside the delegate.

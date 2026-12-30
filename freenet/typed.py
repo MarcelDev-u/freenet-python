@@ -1,6 +1,7 @@
 """Use independent codecs for contract fields and their updates."""
 
-from freenet.guest import Requirements, _check_key, pack, unpack
+from freenet.guest import (Deser, InvalidDelta, Requirements, _check_key,
+                           pack, unpack)
 
 
 class Codec:
@@ -27,6 +28,74 @@ class Change:
         self.has_delta = delta is not None
         self.state = state_codec.decode(state) if self.has_state else None
         self.delta = delta_codec.decode(delta) if self.has_delta else None
+
+    def project(self, state, delta):
+        """Map present values and keep the original presence flags."""
+        change = Change(self.related_to, None, None, RAW, RAW)
+        if self.has_state:
+            change.state = state(self.state)
+            change.has_state = True
+        if self.has_delta:
+            change.delta = delta(self.delta)
+            change.has_delta = True
+        return change
+
+
+def _first(values):
+    if not values:
+        raise ValueError("A vector update needs at least one state")
+    return values[0]
+
+
+class Vector:
+    """Apply one component to each value and combine the results."""
+
+    def __init__(self, component, initial, merge_summary, merge_delta):
+        self.component = component
+        self.initial = initial
+        self.merge_summary = merge_summary
+        self.merge_delta = merge_delta
+
+    def validate(self, values, ctx):
+        for value in values:
+            result = self.component.validate(value, ctx)
+            if result is not True:
+                return result
+        return True
+
+    def merge(self, values, changes, ctx):
+        if not values:
+            return []
+        # The Rust vector adapter broadcasts the first local state.
+        local = []
+        for change in changes:
+            if change.related_to is None:
+                change = change.project(_first, _identity)
+            local.append(change)
+        projected = tuple(local)
+        result = []
+        for value in values:
+            updated = self.component.merge(value, projected, ctx)
+            if isinstance(updated, Requirements):
+                return updated
+            result.append(updated)
+        return result
+
+    def summarize(self, values, ctx):
+        summary = self.initial()
+        for value in values:
+            child = self.component.summarize(value, ctx)
+            summary = self.merge_summary(summary, child)
+        return summary
+
+    def delta(self, values, known, ctx):
+        if not values:
+            raise InvalidDelta()
+        result = self.component.delta(values[0], known, ctx)
+        for i in range(1, len(values)):
+            child = self.component.delta(values[i], known, ctx)
+            result = self.merge_delta(result, child)
+        return result
 
 
 class Context:
@@ -59,6 +128,40 @@ class Field:
         self.state = state
         self.summary = state if summary is None else summary
         self.delta = state if delta is None else delta
+
+    def as_contract(self, instance_id, parameters=None):
+        """Use this component as a root without a record header."""
+        hooks = _Root(self.component, instance_id)
+        return TypedContract(hooks, self.state, parameters,
+                             self.summary, self.delta)
+
+
+class _Root:
+    def __init__(self, component, instance_id):
+        self.component = component
+        self.instance_id = instance_id
+
+    def _context(self, value, params, related):
+        ctx = Context({"state": value}, params, related._states)
+        ctx.not_found = related._missing
+        ctx.pending = related._pending
+        return ctx
+
+    def verify(self, value, params, related):
+        ctx = self._context(value, params, related)
+        return self.component.validate(value, ctx)
+
+    def merge(self, value, params, change, related):
+        ctx = self._context(value, params, related)
+        return self.component.merge(value, (change,), ctx)
+
+    def summarize(self, value, params):
+        ctx = Context({"state": value}, params)
+        return self.component.summarize(value, ctx)
+
+    def delta(self, value, params, known):
+        ctx = Context({"state": value}, params)
+        return self.component.delta(value, known, ctx)
 
 
 class _Record:
@@ -193,3 +296,108 @@ class Contract:
             values[name] = field.component.delta(ctx.record[name],
                                                  known.get(name), ctx)
         return self.delta.encode(values)
+
+
+class RelatedStates:
+    """Decode only the related states that the contract reads."""
+
+    def __init__(self, states=None):
+        self._states = {}
+        self._missing = {}
+        self._pending = {}
+        if states is not None:
+            for key, data in states.items():
+                _check_key(key)
+                if data is None:
+                    self._missing[key] = True
+                elif isinstance(data, bytes):
+                    self._states[key] = data
+                else:
+                    raise TypeError("Supply bytes or None for a related state")
+
+    def get(self, contract, parameters):
+        key = contract.instance_id(parameters)
+        if key in self._states:
+            return "found", contract.state.decode(self._states[key])
+        if key in self._pending:
+            return "pending", None
+        if key in self._missing:
+            return "not_found", None
+        return "not_requested", None
+
+    def request(self, key):
+        _check_key(key)
+        self._pending[key] = False
+
+    def merge(self, other):
+        self._states.update(other._states)
+        self._pending.update(other._pending)
+        self._missing.update(other._missing)
+
+    def requirements(self):
+        return Requirements(list(self._pending.items()))
+
+
+def _convert(method, *args):
+    try:
+        return method(*args)
+    except ValueError as error:
+        raise Deser(str(error))
+    except TypeError as error:
+        raise Deser(str(error))
+
+
+class TypedContract:
+    """Use one state codec without the field headers of Contract."""
+
+    def __init__(self, hooks, state, parameters=None, summary=None,
+                 delta=None):
+        self.hooks = hooks
+        self.state = state
+        self.parameters = RAW if parameters is None else parameters
+        self.summary = state if summary is None else summary
+        self.delta = state if delta is None else delta
+
+    def _params(self, data):
+        return _convert(self.parameters.decode, b"" if data is None else data)
+
+    def instance_id(self, parameters):
+        key = self.hooks.instance_id(parameters)
+        _check_key(key)
+        return key
+
+    def validate(self, state, parameters=None, related=None):
+        params = self._params(parameters)
+        value = _convert(self.state.decode, state)
+        return self.hooks.verify(value, params, RelatedStates(related))
+
+    def update_batch(self, state, updates, parameters=None):
+        params = self._params(parameters)
+        value = _convert(self.state.decode, state)
+        related = RelatedStates()
+        local = []
+        # Every merge sees the last related state in the complete batch.
+        for item in updates:
+            if item.related_to is None:
+                local.append(item)
+            elif item.state is not None:
+                related._states[item.related_to] = item.state
+        for item in local:
+            change = _convert(Change, None, item.state, item.delta,
+                              self.state, self.delta)
+            value = self.hooks.merge(value, params, change, related)
+            if isinstance(value, Requirements):
+                return value
+        return _convert(self.state.encode, value)
+
+    def summarize(self, state, parameters=None):
+        params = self._params(parameters)
+        return _convert(self.summary.encode, self.hooks.summarize(
+            _convert(self.state.decode, state), params))
+
+    def get_delta(self, state, summary, parameters=None):
+        params = self._params(parameters)
+        value = _convert(self.state.decode, state)
+        known = _convert(self.summary.decode, summary)
+        return _convert(self.delta.encode, self.hooks.delta(value, params,
+                                                            known))

@@ -7,6 +7,7 @@ import unittest
 
 from websockets.asyncio.server import serve
 
+from freenet import NativeSession, SecretsId
 from freenet.errors import (
     ContractError, DelegateError, NativeError, RequestError, decode_error,
 )
@@ -46,6 +47,29 @@ class ErrorTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(error.code_hash, bytes([2]) * 32)
         self.assertEqual(decode_error(FRAMES["UnknownClient"]).client_id, 9876)
         self.assertIs(QueryError, NativeError)
+
+    async def test_secret_ids(self):
+        names = ("MissingSecret", "ForbiddenSecretAccess")
+        frames = [FRAMES["DelegateError." + name] for name in names]
+        expected = SecretsId(b"sensitive", bytes([3]) * 32)
+
+        async def handler(socket):
+            for frame in frames:
+                await socket.send(frame)
+
+        async with serve(handler, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            async with NativeSession(f"ws://127.0.0.1:{port}") as session:
+                for name in names:
+                    with self.assertRaises(DelegateError) as raised:
+                        await session.recv()
+                    error = raised.exception
+                    self.assertEqual(error.operation, name)
+                    self.assertEqual(error.secret_id, expected)
+                    self.assertNotIn("sensitive", repr(error))
+                    self.assertNotIn("secret_id", vars(error))
+        other = decode_error(FRAMES["DelegateError.Missing"])
+        self.assertIsNone(other.secret_id)
 
     def test_malformed(self):
         for frame in FRAMES.values():

@@ -53,6 +53,30 @@ asyncio.run(main())
 - Use the session methods to close a connection. The codec functions
   only produce bytes.
 
+## Send a complete FlatBuffers reply
+
+A test server can use `freenet.responses` with a `wire.Response`.
+Include the 32-byte code hash when the response has a contract key.
+A GET with code must also have matching parameters and an instance ID.
+
+```python
+from freenet import responses, wire
+
+code = b"example"
+value = wire.Response("get", wire.contract_id(code), b"state",
+                      code_hash=wire.code_hash(code))
+frame = responses.encode(value)
+assert wire.decode(frame).data == b"state"
+```
+
+Pass a `ContractNotFound` exception for a missing ID. For a rejected
+subscription use `bincode.SubscribeResponse` with `subscribed=False`.
+A `DelegateResponse` can carry application messages, user prompts and
+context changes. Handle internal delegate actions before encoding.
+Native query reports and stream headers have no FlatBuffers equivalent.
+Use `responses.error(message)` for a public text error. Only include
+text that the client may read.
+
 ## Raw requests and streaming
 
 - `await session.send(request, encode=encoder)` calls `encoder(request)`.
@@ -75,7 +99,15 @@ applies to each receive operation and to the transmission of one request.
 The session accepts chunks from several replies on one socket. The
 SDK holds chunks that arrive early until it can yield them in index
 order. Duplicate indices cause a protocol error. The SDK delivers
-replies in the order of their first frame.
+replies in the order of their first frame by default.
+
+Use `await session.recv(first_complete=True)` to read a complete reply
+without waiting for earlier streams to finish. For example, a short
+reply can arrive between two chunks of a GET. The session returns the
+short reply and keeps the partial GET for a later read. If several
+replies are already complete, the earliest first frame wins. This
+option also works on `recv_stream()`. It buffers the entire selected
+reply before yielding its first part.
 
 ## Read independent replies
 
@@ -83,6 +115,11 @@ Call `await session.next_stream()` to get a `NativeStream` after the
 first frame. A short reply also gets a handle. Claim one reply at a
 time. Each handle can have its own reader. No background task reads
 the socket.
+
+Use `await session.next_stream(header_only=True)` only when you expect
+a stream header. This skips short replies and chunks without a header.
+The session keeps those replies for later reads. Both selectors share
+the queue limits and timeout described below.
 
 ```python
 from contextlib import aclosing
@@ -143,3 +180,56 @@ to its WebSocket endpoint. Run `python -m tests.live_streaming` with
 the Rust WASM tools installed.
 
 Use [custom bincode schemas](bincode.md) for application data.
+
+## Inspect a FlatBuffers request
+
+Use `freenet.requests.decode` to read a complete client message in a
+test, host or proxy. The return type identifies the request.
+
+```python
+from freenet import requests, wire
+
+frame = wire.get(bytes(32), fetch_contract=True)
+request = requests.decode(frame)
+assert isinstance(request, requests.Get)
+assert request.key == bytes(32) and request.fetch_contract
+```
+
+The decoder accepts contract operations, delegate registrations, removals
+and messages, authentication, disconnect and stream chunks. A chunk is
+one piece of a serialized message. Collect the pieces before decoding the
+inner request. The native protocol also supports node queries and close.
+Use `wire.subscribe(key, None)` for an absent summary and
+`wire.subscribe(key, b"")` for a present empty summary.
+
+The decoder derives contract and delegate identities from supplied code
+and parameters. Decoding a request does not authenticate the sender or
+grant permissions. The application message path accepts application
+data and user answers. A host must check the caller before dispatch.
+Treat tokens and message contents as private. Repeated table references
+share an expansion budget of twice the frame length for each collection.
+
+## Inspect complete replies
+
+Use `responses.decode(frame)` for a FlatBuffers host reply when you
+need its reported code hash or a negative subscription acknowledgment.
+It returns the same response types as `bincode.decode`. For normal node
+requests, `wire.decode` treats a rejected subscription as an error.
+
+```python
+from freenet import responses
+
+def read_reply(frame):
+    reply = responses.decode(frame)
+    if reply.kind == "put":
+        return responses.unwrap_put(reply)
+    if reply.kind == "get":
+        return responses.unwrap_get(reply)
+```
+
+A PUT needs both the instance ID and code hash for a full contract key.
+A GET returns state bytes and either a `WrappedContract` or `None`.
+When code is present the decoder checks its hash and instance ID.
+Without code the reported hash is metadata from the sender.
+Check a decoded client request with `isinstance(request, requests.Disconnect)`
+to distinguish a disconnect without a cause from another request.

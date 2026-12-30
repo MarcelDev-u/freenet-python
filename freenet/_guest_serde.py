@@ -1,5 +1,7 @@
 """Use the schema that the compiler supplies to PocketPy."""
 
+from long_v1 import long
+
 
 U8 = ("int", 1, False)
 U16 = ("int", 2, False)
@@ -28,10 +30,30 @@ class Some:
     def __ne__(self, other):
         return not self == other
 
+    def __hash__(self):
+        return hash(self.value)
+
 
 def _check(condition):
     if not condition:
         raise ValueError("Invalid bincode value or limit")
+
+
+def _long_hash(value):
+    # A small long and the equivalent int must have the same hash.
+    text = str(value)[:-1]
+    if len(text) <= 20:
+        try:
+            number = int(text)
+            if str(number) == text:
+                return hash(number)
+        except ValueError:
+            pass
+    return hash(text)
+
+
+# PocketPy long values need a hash for JSON and bincode map keys.
+long.__hash__ = _long_hash
 
 
 def _number(raw, signed):
@@ -43,7 +65,6 @@ def _number(raw, signed):
     n = 0
     wide = size > 8 or (size == 8 and (raw[7] ^ sign) >= 128)
     if wide:
-        from long_v1 import long
         n = long(0)
     for i in range(size - 1, -1, -1):
         n = n * 256 + (raw[i] ^ sign)
@@ -53,7 +74,6 @@ def _number(raw, signed):
 def _integer(value, width, signed):
     wide = type(value) is not int
     if wide:
-        from long_v1 import long
         _check(type(value) is long)
     negative = value < 0
     _check(signed or not negative)
@@ -259,6 +279,12 @@ class BincodeEncoder:
         return parts[0] if parts else b""
 
 
+def positional(record):
+    """Use Rust positional fields for a JSON record or enum payload."""
+    setattr(record, "_sdk_positional", True)
+    return record
+
+
 def _json_plan(schema):
     plan = _plan(schema)
     if plan[0] == "record":
@@ -268,6 +294,17 @@ def _json_plan(schema):
     return plan
 
 
+def _json_int_key(value, write):
+    from freenet._guest_json import dump
+    from _sdk_bincode import atom
+    if write:
+        return dump(value)
+    signed = value.startswith("-")
+    number = _number(atom(value.encode(), 3 if signed else 2), signed)
+    _check(dump(number) == value)
+    return number
+
+
 def _json_int(value, size, signed):
     _integer(value, size, signed)
     return value
@@ -275,7 +312,6 @@ def _json_int(value, size, signed):
 
 def _json_float(value, size, write):
     from _sdk_bincode import atom, convert
-    from long_v1 import long
     if not write and type(value) is int:
         value = float(value)
     if not write and type(value) is long:

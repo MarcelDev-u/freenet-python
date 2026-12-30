@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from typing import Annotated
 
 from . import wire
+from .serde import Fixed
 from .transport import Transport
 
 
@@ -35,6 +37,45 @@ class DelegateKey:
     @property
     def address(self) -> str:
         return wire.encode_key(self.instance)
+
+
+@dataclass(frozen=True, slots=True)
+class SecretsId:
+    """Identify a secret by its key bytes and digest."""
+
+    key: bytes = field(repr=False)
+    hash: Annotated[bytes, Fixed(32)]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.key, bytes):
+            raise TypeError("Supply the secret key as bytes")
+        if not isinstance(self.hash, bytes) or len(self.hash) != 32:
+            raise ValueError("Supply a 32-byte secret hash")
+
+    @classmethod
+    def from_key(cls, key: bytes) -> SecretsId:
+        return cls(key, wire._digest(key))
+
+    @classmethod
+    def from_delegate(cls, owner: DelegateKey) -> SecretsId:
+        """Use the delegate ID as the digest, even for an empty key."""
+        return cls(b"", owner.instance)
+
+    @property
+    def address(self) -> str:
+        return wire.encode_key(self.hash)
+
+    @classmethod
+    def from_flatbuffers(cls, data: bytes) -> SecretsId:
+        """Decode a standalone common.SecretsId table."""
+        root = wire._read(data, 0)
+        if root < 4:
+            raise wire.ProtocolError("Invalid secret ID table")
+        table = wire._Table(data, root)
+        digest = table.vector(1)
+        if len(digest) != 32:
+            raise wire.ProtocolError("Invalid secret hash length")
+        return cls(table.vector(0), digest)
 
 
 @dataclass(frozen=True, slots=True)

@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from freenet import wasm
-from freenet.memory import BufferInfo, Memory, contract_input
+from freenet.memory import BufferInfo, InsufficientMemory, Memory
+from freenet.memory import contract_input
 
 
 class MemoryTests(unittest.TestCase):
@@ -16,6 +17,39 @@ class MemoryTests(unittest.TestCase):
         pack_into("<qI4xqq", self.data, 8, 64, 16, 40, 44)
         self.mem = Memory(lambda: self.data)
         self.buf = self.mem.buffer(8)
+
+    def test_pointers(self):
+        for name, offset in (("pointer", 8), ("read_pointer", 40),
+                             ("write_pointer", 44)):
+            self.assertEqual(getattr(self.buf, name), offset)
+            with self.assertRaises(AttributeError):
+                setattr(self.buf, name, 0)
+        self.data = self.data.copy()
+        pack_into("<qq", self.data, 24, 48, 52)
+        self.assertEqual(self.buf.read_pointer, 48)
+        self.assertEqual(self.buf.write_pointer, 52)
+        self.buf.write(b"abc")
+        self.buf.read(1)
+        self.assertEqual(self.mem.read(48, 8), pack("<II", 1, 3))
+
+    def test_insufficient(self):
+        for written in range(17):
+            self.buf.reset()
+            self.buf.write(bytes(written))
+            self.buf.read(written // 2)
+            before = bytes(self.data)
+            for size in range(17 - written, 19):
+                with self.assertRaises(InsufficientMemory) as caught:
+                    self.buf.write(bytes(size))
+                error = caught.exception
+                self.assertIsInstance(error, ValueError)
+                self.assertEqual(error.req, size)
+                self.assertEqual(error.free,
+                                 16 if size > 16 else 16 - written)
+                self.assertEqual(self.data, before)
+        with self.assertRaises(BufferError):
+            self.buf.write_some(b"x")
+        self.buf.write(b"")
 
     def test_positions(self):
         self.buf.write(b"abc")
@@ -53,6 +87,9 @@ class MemoryTests(unittest.TestCase):
             before = bytes(self.data)
             with self.assertRaises(ValueError):
                 self.buf.write(b"x")
+            for name in ("pointer", "read_pointer", "write_pointer"):
+                with self.assertRaises(ValueError):
+                    getattr(self.buf, name)
             self.assertEqual(self.data, before)
             self.data = original
         with self.assertRaises(ValueError):
@@ -92,7 +129,11 @@ class MemoryTests(unittest.TestCase):
             buf = mem.buffer(ptr)
             memory.grow(store, 1)
             buf.write(frame)
-            return ptr
+            self.assertEqual(buf.pointer, ptr)
+            self.assertEqual(mem.read(buf.read_pointer, 4), bytes(4))
+            self.assertEqual(mem.read(buf.write_pointer, 4),
+                             pack("<I", len(frame)))
+            return buf.pointer
 
         ret = api["summarize_state"](store, send(b""), send(b"abc"))
         self.assertEqual(mem.contract_result(ret),

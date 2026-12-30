@@ -6,7 +6,7 @@ import ast
 from copy import deepcopy
 from typing import NoReturn
 
-from . import _batch, _rejection
+from . import _batch, _hooks, _rejection
 
 
 DISPATCH = """
@@ -22,6 +22,7 @@ DISPATCH = """
 
 
 _RUNTIME = """
+#[allow(dead_code)]
 #[derive(Clone, Copy)]
 struct Change<'a> {
     related_to: Option<&'a [u8]>,
@@ -76,8 +77,9 @@ fn update_batch(
 """
 
 
-def parse(source: str, kind: str) -> ast.Module:
+def parse(source: str, kind: str) -> tuple[ast.Module, bool]:
     tree = ast.parse(source)
+    marker = _hooks.take_marker(tree, kind)
     if kind == "contract" and _batch.enabled(tree):
         reserved = _rejection.NAMES | {"requires"}
         for node in tree.body.copy():
@@ -86,7 +88,7 @@ def parse(source: str, kind: str) -> ast.Module:
                 if any(a.asname or a.name not in reserved for a in node.names):
                     raise ValueError("Use direct guest hook imports")
                 tree.body.remove(node)
-    return tree
+    return tree, marker
 
 
 def _fail(node: ast.AST, reason: str) -> NoReturn:
@@ -110,23 +112,25 @@ class _Fields(ast.NodeTransformer):
         self.inputs[name] = kind, code
         return ast.copy_location(ast.Name(id=name, ctx=ast.Load()), node)
 
-    def field(self, node: ast.Attribute) -> str:
-        value = node.value
+    def change(self, value: ast.expr) -> str:
         if _name(value, self.item):
-            ref = "item"
+            return "change"
         elif (isinstance(value, ast.Subscript)
               and _name(value.value, self.batch)):
             try:
                 index = ast.literal_eval(value.slice)
             except ValueError:
-                _fail(node, "Use a constant batch index")
+                _fail(value, "Use a constant batch index")
             if type(index) is not int or abs(index) > 2**31 - 1:
-                _fail(node, "Invalid batch index")
+                _fail(value, "Invalid batch index")
             pos = (str(index) if index >= 0 else
                    f"updates.len().checked_sub({-index})?")
-            ref = f"view(updates.get({pos})?)?"
-        else:
-            _fail(node, "Select a field from a batch item")
+            return f"updates.get({pos})?"
+        _fail(value, "Select a field from a batch item")
+
+    def field(self, node: ast.Attribute) -> str:
+        change = self.change(node.value)
+        ref = "item" if change == "change" else f"view({change})?"
         if node.attr not in {"related_to", "state", "delta"}:
             _fail(node, "Unknown update field")
         return f"{ref}.{node.attr}"
@@ -138,6 +142,16 @@ class _Fields(ast.NodeTransformer):
         if (_name(node.func, "len") and not node.keywords
                 and len(node.args) == 1 and _name(node.args[0], self.batch)):
             return self.add(node, "int", "(updates.len() as i64)")
+        if (isinstance(node.func, ast.Attribute)
+                and not node.args and not node.keywords):
+            ref = self.change(node.func.value)
+            if node.func.attr == "size":
+                return self.add(node, "int", f"({ref}.size() as i64)")
+            if node.func.attr == "unwrap_delta":
+                # Reject a wrong variant before Rust can panic.
+                code = (f"(match {ref} {{ UpdateData::Delta(d) => "
+                        "Some(&d[..]), _ => None })?")
+                return self.add(node, "bytes", code)
         return self.generic_visit(node)
 
     def visit_Name(self, node):

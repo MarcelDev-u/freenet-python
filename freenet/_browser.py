@@ -79,11 +79,17 @@ class ClientConnection:
         self._end(reason=reason)
 
     async def send(self, data):
-        while self.socket.bufferedAmount > 512 * 1024 and not self.closed:
+        while self.state == State.OPEN:
+            if self.socket.bufferedAmount <= 512 * 1024:
+                ffi = import_module("pyodide.ffi")
+                payload = ffi.to_js(data)
+                try:
+                    self.socket.send(payload)
+                except ffi.JsException:
+                    raise OSError("Browser WebSocket send failed") from None
+                return
             await asyncio.sleep(0.01)
-        if self.state != State.OPEN:
-            raise OSError(self.error)
-        self.socket.send(import_module("pyodide.ffi").to_js(data))
+        raise OSError(self.error)
 
     async def recv(self):
         if self.closed and self.queue.empty():
@@ -98,7 +104,10 @@ class ClientConnection:
 async def connect(url, *, additional_headers, max_size, open_timeout, **_):
     address = endpoint(url, additional_headers)
     ffi = import_module("pyodide.ffi")
-    socket = import_module("js").WebSocket.new(address)
+    try:
+        socket = import_module("js").WebSocket.new(address)
+    except ffi.JsException:
+        raise OSError("Browser WebSocket open failed") from None
     connection = ClientConnection(socket, max_size, ffi.create_proxy)
     try:
         await asyncio.wait_for(connection.ready.wait(), open_timeout)

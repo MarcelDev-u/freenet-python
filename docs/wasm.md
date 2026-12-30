@@ -173,3 +173,46 @@ from freenet.host_imports import DECLARED_HOST_IMPORTS, inspect_imports
 
 unknown = set(inspect_imports(code)).difference(DECLARED_HOST_IMPORTS)
 ```
+
+## Load code with its contract parameters
+
+Use `wasm.WrappedContract(code, parameters)` with raw module bytes.
+The `key` attribute holds the instance ID and code hash. To read a
+versioned WASM file, use `wasm.WrappedContract.from_versioned(path,
+parameters)`. It verifies the stored code hash.
+
+Rust's `Contract::try_from` expects two sections, parameters followed by
+code. Each starts with an unsigned little-endian 64-bit length.
+`from_raw` accepts this format as bytes or a file path. Like Rust, it
+ignores any bytes after the second section. Truncated sections raise
+`ProtocolError`.
+
+```python
+from freenet import wasm
+
+spec = wasm.WrappedContract(code, b"example")
+saved = spec.to_raw()
+assert wasm.WrappedContract.from_raw(saved).key == spec.key
+```
+
+## Load a delegate module
+
+Use `WrappedDelegate` to keep the code, parameters and key together.
+Use `from_raw` for a plain WASM file and `from_versioned` for a file
+with a Freenet header. Both methods accept bytes or a path.
+
+```python
+from pathlib import Path
+from freenet.wasm import WrappedDelegate
+
+module = WrappedDelegate.from_raw(Path("delegate.wasm"), b"settings")
+address = module.key.address
+packet = module.to_versioned()
+copy = WrappedDelegate.from_versioned(packet, module.parameters)
+assert copy.key == module.key
+```
+
+The versioned file contains the code and its hash. Save the parameters
+separately. Changing them gives the delegate a different instance ID.
+The Python loader rejects a hash mismatch. Rust 0.12.4 reads the stored
+hash and calculates the identity from the code.

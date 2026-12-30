@@ -14,7 +14,7 @@ from .transport import State
 from .node import Node
 from .streaming import StreamHeader, _Full, _Inbox, _Reply
 from .transport import DEFAULT_URL, TransportError, _network, deadline
-from .wire import CHUNK_SIZE, CHUNK_THRESHOLD, MAX_CHUNKS, ProtocolError
+from .wire import CHUNK_THRESHOLD, ProtocolError, chunk_request
 
 T = TypeVar("T")
 
@@ -23,14 +23,7 @@ def _frames(data: bytes, stream_id: int) -> Iterator[bytes]:
     if len(data) <= CHUNK_THRESHOLD:
         yield data
         return
-    total = (len(data) + CHUNK_SIZE - 1) // CHUNK_SIZE
-    if total > MAX_CHUNKS:
-        raise ProtocolError("Native request exceeds the stream limit")
-    view = memoryview(data)
-    for index in range(total):
-        start = index * CHUNK_SIZE
-        part = view[start:start + CHUNK_SIZE]
-        yield pack("<IIIIQ", 6, stream_id, index, total, len(part)) + part
+    yield from chunk_request(data, stream_id, native=True)
 
 
 class NativeStream:
@@ -148,11 +141,13 @@ class NativeSession:
             with _network():
                 return await self._socket().recv()
 
-    async def _wait(self, reply: _Reply | None = None) -> None:
+    async def _wait(self, reply: _Reply | None = None, *,
+                    select: Callable[[_Reply], bool] | None = None) -> None:
         def ready() -> bool:
             self._socket()
             if reply is None:
-                return bool(self._inbox.waiting)
+                assert select is not None
+                return any(map(select, self._inbox.waiting))
             return bool(reply.parts) or reply.complete
 
         queue = self._inbox
@@ -181,32 +176,40 @@ class NativeSession:
             async with deadline(self._node._timeout):
                 await queue.space.wait()
 
-    async def _claim(self) -> NativeStream:
+    async def _claim(self, select: Callable[[_Reply], bool]) -> NativeStream:
         self._socket()
         try:
-            await self._wait()
-            return NativeStream(self, self._inbox.waiting.popleft())
+            await self._wait(select=select)
+            queue = self._inbox.waiting
+            reply = next(filter(select, queue))
+            queue.remove(reply)
+            return NativeStream(self, reply)
         except BaseException:
             await self._abort()
             raise
 
-    async def next_stream(self) -> NativeStream:
-        """Claim the next reply in order of its first frame."""
+    async def next_stream(self, *, header_only: bool = False) -> NativeStream:
+        """Claim the next reply, optionally waiting for a stream header."""
         if self._reading:
             raise RuntimeError("A native read is in progress")
         self._reading = True
         try:
-            return await self._claim()
+            return await self._claim(
+                lambda r: not header_only or r.header is not None)
         finally:
             self._reading = False
 
-    async def recv_stream(self) -> AsyncGenerator[bytes, None]:
+    async def recv_stream(
+        self, *, first_complete: bool = False,
+    ) -> AsyncGenerator[bytes, None]:
         """Yield one serialized success result. Buffer errors for decoding."""
         if self._reading:
             raise RuntimeError("A native read is in progress")
         self._reading = True
         try:
-            async with aclosing(await self._claim()) as stream:
+            handle = await self._claim(
+                lambda r: not first_complete or r.complete)
+            async with aclosing(handle) as stream:
                 async for part in stream:
                     yield part
         finally:
@@ -257,10 +260,11 @@ class NativeSession:
             if complete:
                 self._inbox.release(reply)
 
-    async def recv(self, *,
+    async def recv(self, *, first_complete: bool = False,
                    decode: Callable[[bytes], T] | None = None) -> bytes | T:
         """Read one complete result. Optionally decode the success bytes."""
-        async with aclosing(self.recv_stream()) as stream:
+        parts = self.recv_stream(first_complete=first_complete)
+        async with aclosing(parts) as stream:
             data = b"".join([part async for part in stream])
         return decode(data) if decode else data
 

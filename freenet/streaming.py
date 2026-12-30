@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from struct import unpack_from
 from typing import Literal
+from weakref import finalize
 
-from .wire import CHUNK_SIZE, MAX_CHUNKS, ProtocolError
+from .wire import CHUNK_SIZE, MAX_CHUNKS, ProtocolError, StreamError
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,121 @@ class StreamHeader:
     key: bytes | None = None
     code_hash: bytes | None = None
     includes_contract: bool | None = None
+
+
+class _Channel:
+    def __init__(self) -> None:
+        self.queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self.closed = False
+
+    def close(self, discard: bool = False) -> None:
+        if discard:
+            while not self.queue.empty():
+                self.queue.get_nowait()
+        if discard or not self.closed:
+            self.closed = True
+            self.queue.put_nowait(None)
+
+
+class WsStreamSender:
+    """Supply ordered bytes on the reader's event loop."""
+
+    def __init__(self, channel: _Channel):
+        self._channel = channel
+
+    def send_chunk(self, data: bytes) -> None:
+        if self._channel.closed:
+            raise StreamError("channel_closed", "Stream channel closed")
+        if not isinstance(data, bytes):
+            raise TypeError("Expected bytes")
+        self._channel.queue.put_nowait(data)
+
+    def close(self) -> None:
+        """End the stream after the last queued chunk."""
+        self._channel.close()
+
+    def __enter__(self) -> WsStreamSender:
+        return self
+
+    def __exit__(self, *args) -> None:
+        self.close()
+
+
+class WsStreamHandle:
+    """Consume ordered chunks incrementally or assemble one complete reply."""
+
+    def __init__(self, header: StreamHeader, channel: _Channel):
+        self.header = header
+        self._channel = channel
+        self._claimed = False
+
+    @property
+    def content(self) -> Literal["get", "raw"]:
+        return self.header.content
+
+    @property
+    def total_bytes(self) -> int:
+        return self.header.total_bytes
+
+    def close(self) -> None:
+        """Discard unread chunks and wake a waiting reader."""
+        self._channel.close(discard=True)
+
+    def into_stream(self) -> AsyncGenerator[bytes, None]:
+        """Claim this handle once. Incremental reads do not check the size."""
+        if self._claimed:
+            raise RuntimeError("Stream already claimed")
+        self._claimed = True
+        return self._read()
+
+    def __aiter__(self) -> AsyncGenerator[bytes, None]:
+        return self.into_stream()
+
+    async def _read(self) -> AsyncGenerator[bytes, None]:
+        try:
+            while True:
+                data = await self._channel.queue.get()
+                if data is None:
+                    return
+                yield data
+        finally:
+            self.close()
+
+    async def assemble(self) -> bytes:
+        stream = self.into_stream()
+        expected = self.total_bytes
+        if expected > CHUNK_SIZE * MAX_CHUNKS:
+            self.close()
+            raise StreamError("overflow", "Stream exceeds protocol maximum",
+                              received=0, expected=CHUNK_SIZE * MAX_CHUNKS)
+        result = bytearray()
+        async with aclosing(stream):
+            async for data in stream:
+                size = len(result) + len(data)
+                if size > expected + CHUNK_SIZE:
+                    raise StreamError("overflow",
+                                      f"Received {size}, expected {expected}",
+                                      received=size, expected=expected)
+                result.extend(data)
+        if len(result) < expected:
+            raise StreamError("truncated",
+                              f"Received {len(result)}, expected {expected}",
+                              received=len(result), expected=expected)
+        return bytes(result)
+
+
+def ws_stream_pair(header: StreamHeader) -> tuple[WsStreamHandle,
+                                                  WsStreamSender]:
+    """Pair a local sender and reader. Close the sender to signal EOF."""
+    size = header.total_bytes
+    if type(size) is not int or not 0 <= size < 2**64:
+        raise ValueError("Expected an unsigned 64-bit length")
+    channel = _Channel()
+    handle = WsStreamHandle(header, channel)
+    sender = WsStreamSender(channel)
+    finalize(sender, channel.close).atexit = False
+    finalize(handle, channel.close, discard=True).atexit = False
+    return handle, sender
 
 
 def _header(frame: bytes, limit: int) -> StreamHeader:

@@ -1,11 +1,29 @@
 """Check the same JSON values on CPython and PocketPy."""
 
 from freenet.serde import Some, _json_float, _json_int, _json_plan
+from freenet.serde import _json_int_key
 
 
 def _check(ok):
     if not ok:
         raise ValueError("Invalid typed JSON value or limit")
+
+
+def _key_tag(schema):
+    # Check the schema even for an empty map. Only actual keys use depth.
+    # Both codecs limit schemas to 128 levels. Stop on recursive newtypes.
+    for _ in range(128):
+        plan = _json_plan(schema)
+        if plan[0] in ("option", "wrapped"):
+            schema = plan[1]
+        elif plan[0] == "record":
+            _check(len(plan[1]) == 1 and getattr(
+                plan[2], "_sdk_positional", False))
+            schema = plan[1][0][1]
+        else:
+            _check(plan[0] in ("str", "char", "enum", "int", "bool"))
+            return plan[0]
+    raise ValueError("Invalid or recursive JSON key schema")
 
 
 class Transfer:
@@ -55,8 +73,9 @@ class Transfer:
             for member in plan[1]:
                 if write and member is value:
                     return member.name
-                if not write and type(value) is str and member.name == value:
-                    return member
+                if not write:
+                    if value == member.name or value == {member.name: None}:
+                        return member
             raise ValueError("Unknown JSON enum member")
         if kind == "variants":
             for variant in plan[1]:
@@ -66,19 +85,38 @@ class Transfer:
                     if not record[1]:
                         return name
                     return {name: child(variant, value)}
-                if not write and not record[1] and value == name:
-                    return record[2]()
+                if not write and not record[1]:
+                    if value == name or value == {name: None}:
+                        return record[2]()
                 if (not write and record[1] and type(value) is dict
                         and len(value) == 1 and name in value):
                     return child(variant, value[name])
             raise ValueError("Unknown JSON variant")
         if kind == "record":
-            result = {}
+            fields, cls = plan[1], plan[2]
+            positional = getattr(cls, "_sdk_positional", False)
             if write:
-                _check(type(value) is plan[2])
+                _check(type(value) is cls)
+                if positional:
+                    if not fields:
+                        return None
+                    items = [child(t, getattr(value, k)) for k, t in fields]
+                    return items[0] if len(fields) == 1 else items
             else:
+                if positional and not fields:
+                    _check(value is None)
+                    return cls()
+                if positional and len(fields) == 1:
+                    value = [value]
+                if positional or type(value) is list:
+                    _check(type(value) is list and len(value) == len(fields))
+                    mapped = {}
+                    for i, entry in enumerate(fields):
+                        mapped[entry[0]] = value[i]
+                    value = mapped
                 _check(type(value) is dict)
-            for name, spec in plan[1]:
+            result = {}
+            for name, spec in fields:
                 if write:
                     item = getattr(value, name)
                 elif name in value:
@@ -92,11 +130,23 @@ class Transfer:
             return plan[3](result)
         if kind == "map":
             _check(type(value) is dict)
-            _check(_json_plan(plan[1])[0] in ("str", "char"))
+            tag = _key_tag(plan[1])
             self.reserve(len(value))
             result = {}
             for key, item in value.items():
-                result[child(plan[1], key)] = child(plan[2], item)
+                if not write and tag == "int":
+                    _check(0 < len(key) <= 40)
+                    key = _json_int_key(key, False)
+                elif not write and tag == "bool":
+                    _check(key in ("true", "false"))
+                    key = key == "true"
+                key = child(plan[1], key)
+                _check(key is not None)
+                if write and tag == "int":
+                    key = _json_int_key(key, True)
+                elif write and tag == "bool":
+                    key = "true" if key else "false"
+                result[key] = child(plan[2], item)
             return result
         if kind == "bytes":
             _check(type(value) is (bytes if write else list))
