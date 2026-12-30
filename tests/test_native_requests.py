@@ -71,6 +71,13 @@ def variants():
 
 
 class NativeRequestTests(unittest.TestCase):
+    def test_rebuild(self):
+        for frame, expected in variants():
+            with self.subTest(request=type(expected).__name__):
+                request = bincode.decode_request(frame)
+                self.assertEqual(bincode.encode_request(request), frame)
+                self.assertEqual(bincode.encode_request(expected), frame)
+
     def test_rust_fixtures(self):
         requests = {
             "get": req.Get(ID, True, True, False),
@@ -158,3 +165,4 @@ class NativeRequestTests(unittest.TestCase):
                 input=json.dumps(list(map(list, frames))).encode())
         for data, value in zip(json.loads(output), expected, strict=True):
             self.assertEqual(bincode.decode_request(bytes(data)), value)
+            self.assertEqual(bincode.encode_request(value), bytes(data))
