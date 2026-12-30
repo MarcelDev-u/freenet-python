@@ -5,6 +5,8 @@ from .guest import Requirements, Update
 
 _T = TypeVar("_T")
 _P = TypeVar("_P")
+_Child = TypeVar("_Child")
+_Patch = TypeVar("_Patch")
 _Record = dict[str, Any]
 _S = TypeVar("_S")
 _D = TypeVar("_D")
@@ -27,6 +29,9 @@ class Change(Generic[_T, _D]):
                  delta: bytes | None, state_codec: StateCodec[_T],
                  delta_codec: StateCodec[_D]) -> None: ...
 
+    def project(self, state: Callable[[_T], _Child],
+                delta: Callable[[_D], _Patch]) -> Change[_Child, _Patch]: ...
+
 class Context(Generic[_P]):
     record: _Record
     parameters: _P
@@ -45,6 +50,19 @@ class _Component(Protocol[_T, _S, _D, _P]):
     def summarize(self, value: _T, ctx: Context[_P], /) -> _S: ...
     def delta(self, value: _T, known: _S | None, ctx: Context[_P],
               /) -> _D: ...
+
+class Vector(Generic[_T, _S, _D, _P]):
+    def __init__(self, component: _Component[_T, _S, _D, _P],
+                 initial: Callable[[], _S],
+                 merge_summary: Callable[[_S, _S], _S],
+                 merge_delta: Callable[[_D, _D], _D]) -> None: ...
+    def validate(self, values: list[_T], ctx: Context[_P]
+                 ) -> bool | Requirements: ...
+    def merge(self, values: list[_T], changes: tuple[Change[list[_T], _D], ...],
+              ctx: Context[_P]) -> list[_T] | Requirements: ...
+    def summarize(self, values: list[_T], ctx: Context[_P]) -> _S: ...
+    def delta(self, values: list[_T], known: _S | None,
+              ctx: Context[_P]) -> _D: ...
 
 class Field(Generic[_T, _S, _D, _P]):
     component: _Component[_T, _S, _D, _P]

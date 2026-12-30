@@ -1,6 +1,6 @@
 """Use independent codecs for contract fields and their updates."""
 
-from freenet.guest import Requirements, _check_key, pack, unpack
+from freenet.guest import InvalidDelta, Requirements, _check_key, pack, unpack
 
 
 class Codec:
@@ -27,6 +27,74 @@ class Change:
         self.has_delta = delta is not None
         self.state = state_codec.decode(state) if self.has_state else None
         self.delta = delta_codec.decode(delta) if self.has_delta else None
+
+    def project(self, state, delta):
+        """Map present values and keep the original presence flags."""
+        change = Change(self.related_to, None, None, RAW, RAW)
+        if self.has_state:
+            change.state = state(self.state)
+            change.has_state = True
+        if self.has_delta:
+            change.delta = delta(self.delta)
+            change.has_delta = True
+        return change
+
+
+def _first(values):
+    if not values:
+        raise ValueError("A vector update needs at least one state")
+    return values[0]
+
+
+class Vector:
+    """Apply one component to each value and combine the results."""
+
+    def __init__(self, component, initial, merge_summary, merge_delta):
+        self.component = component
+        self.initial = initial
+        self.merge_summary = merge_summary
+        self.merge_delta = merge_delta
+
+    def validate(self, values, ctx):
+        for value in values:
+            result = self.component.validate(value, ctx)
+            if result is not True:
+                return result
+        return True
+
+    def merge(self, values, changes, ctx):
+        if not values:
+            return []
+        # The Rust vector adapter broadcasts the first local state.
+        local = []
+        for change in changes:
+            if change.related_to is None:
+                change = change.project(_first, _identity)
+            local.append(change)
+        projected = tuple(local)
+        result = []
+        for value in values:
+            updated = self.component.merge(value, projected, ctx)
+            if isinstance(updated, Requirements):
+                return updated
+            result.append(updated)
+        return result
+
+    def summarize(self, values, ctx):
+        summary = self.initial()
+        for value in values:
+            child = self.component.summarize(value, ctx)
+            summary = self.merge_summary(summary, child)
+        return summary
+
+    def delta(self, values, known, ctx):
+        if not values:
+            raise InvalidDelta()
+        result = self.component.delta(values[0], known, ctx)
+        for i in range(1, len(values)):
+            child = self.component.delta(values[i], known, ctx)
+            result = self.merge_delta(result, child)
+        return result
 
 
 class Context:
