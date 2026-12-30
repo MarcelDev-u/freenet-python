@@ -17,6 +17,12 @@ desktop Python and PocketPy. It does not relax native frame validation.
 | JSON `-0.0` for an integer | Reject | Reject |
 | Encode a present unit value as JSON | Reject | Write `null` |
 
+When writing a map, both modes reject distinct keys that produce the
+same encoded key. For example, two Python floats can round to the same
+`F32` key. When reading a map, strict mode also rejects distinct keys
+that compare equal after conversion. For custom keys, use equality
+rules that match the encoded fields.
+
 Both modes reject unpaired Unicode surrogate escapes, even in fields
 that the schema ignores. Rust can skip these escapes in ignored values.
 This difference is intentional. See [JSON validation](json.md#unicode-validation).

@@ -230,8 +230,17 @@ class _Buffer:
         self.items -= count
         if kind == "map":
             if write:
+                tag = _plan(plan[1])[0]
+                check = tag not in ("int", "str", "char", "bytes",
+                                    "bool", "enum")
+                seen = {}
                 for key, item in value.items():
+                    start = len(self.parts)
                     self.transfer(plan[1], key, depth - 1)
+                    if check:
+                        raw_key = _join(self.parts[start:])
+                        _check(raw_key not in seen)
+                        seen[raw_key] = True
                     self.transfer(plan[2], item, depth - 1)
                 return value
             result = {}
@@ -270,16 +279,19 @@ class BincodeEncoder:
     def encode(self, value):
         writer = _Buffer(self, None)
         writer.transfer(self.schema, value, self.max_depth)
-        parts = writer.parts
-        while len(parts) > 1:
-            next_parts = []
-            for i in range(0, len(parts), 2):
-                block = parts[i]
-                if i + 1 < len(parts):
-                    block += parts[i + 1]
-                next_parts.append(block)
-            parts = next_parts
-        return parts[0] if parts else b""
+        return _join(writer.parts)
+
+
+def _join(parts):
+    while len(parts) > 1:
+        next_parts = []
+        for i in range(0, len(parts), 2):
+            block = parts[i]
+            if i + 1 < len(parts):
+                block += parts[i + 1]
+            next_parts.append(block)
+        parts = next_parts
+    return parts[0] if parts else b""
 
 
 def positional(record):

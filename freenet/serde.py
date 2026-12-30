@@ -209,8 +209,18 @@ class _Writer(_Budget):
             expect(dict)
             self.reserve(len(value))
             self.length(len(value))
+            # Rounding and custom equality can give two keys the same bytes.
+            check = data[0].kind not in ("integer", "str", "char", "bytes",
+                                         "bool", "enum")
+            seen: set[bytes] = set()
             for key, obj in value.items():
+                start = len(self.data)
                 child(data[0], key)
+                if check:
+                    raw_key = bytes(self.data[start:])
+                    if raw_key in seen:
+                        raise ValueError("Duplicate encoded bincode key")
+                    seen.add(raw_key)
                 child(data[1], obj)
         elif kind == "tuple":
             expect(tuple)

@@ -191,6 +191,8 @@ class Transfer:
                     key = _json_int_key(key, True)
                 elif write and tag == "bool":
                     key = "true" if key else "false"
+                if (write or not self.rust) and key in result:
+                    raise ValueError("Duplicate JSON map key after conversion")
                 result[key] = child(plan[2], item)
             return result
         if kind == "bytes":
