@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Annotated
 
 from freenet import BincodeEncoder, JsonEncoder
-from freenet.serde import I16, U8, Variants, positional
+from freenet.serde import I16, Option, U8, Variants, positional
 
 
 class Status(Enum):
@@ -25,6 +25,9 @@ class Stop(Change):
 @dataclass
 class Count(Change):
     value: I16
+
+    def __hash__(self):
+        return hash(self.value)
 
 
 @positional
@@ -48,6 +51,8 @@ class Unit:
 
 @dataclass
 class Record:
+    counts: dict[Count, U8]
+    extra: dict[Option[Count], U8]
     status: Status
     unit: Unit
     amount: Count

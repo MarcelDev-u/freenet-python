@@ -118,6 +118,9 @@ fixed arrays and guest declarations. JSON has these additional rules.
   `JsonEncoder(dict[I16, U8])` reads `{"-1":7}` as `{-1: 7}`. Use
   decimal integers without a plus sign or leading zeros. Use `"true"`
   and `"false"` for Boolean keys. Use the member name for an enum key.
+  A hashable newtype can wrap a supported key. Set `__hash__` to return
+  the hash of its field. Keep that field constant while it is a key.
+  An optional key must have a value.
 - Bytes use an array of unsigned integers
   from 0 to 255. Tuples and lists use arrays.
 - JSON uses `null` for an absent option and for the unit value.

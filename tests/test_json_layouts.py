@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from freenet import JsonEncoder
+from freenet.serde import Option, Some
 from tests.json_layouts import (
     BINARY, JSON, Count, Record, SetValue, Status, Stop, Swap, Unit,
 )
@@ -16,16 +17,18 @@ from tests.test_guest_serde import build, process
 from tests.test_serde import CRATE
 
 
-VALUE = Record(Status.Enabled, Unit(), Count(-12), Swap(1, 2),
+VALUE = Record({Count(-3): 5}, {Some(Count(7)): 8}, Status.Enabled,
+               Unit(), Count(-12), Swap(1, 2),
                [Stop(), Count(-71), Swap(1, 2), SetValue(-15, None)])
-DATA = (b'{"status":"Enabled","unit":null,"amount":-12,"pair":[1,2],'
-        b'"events":'
+DATA = (b'{"counts":{"-3":5},"extra":{"7":8},"status":"Enabled",'
+        b'"unit":null,"amount":-12,"pair":[1,2],"events":'
         b'["Stop",{"Count":-71},{"Swap":[1,2]},'
         b'{"SetValue":{"value":-15,"flag":null}}]}')
 BLOB = BINARY.encode(VALUE)
 GOOD = [
     DATA,
-    b'["Enabled",null,-12,[1,2],' + DATA.split(b'"events":')[1][:-1] + b']',
+    (b'[{"-3":5},{"7":8},"Enabled",null,-12,[1,2],'
+     + DATA.split(b'"events":')[1][:-1] + b']'),
     DATA.replace(b'"Enabled"', b'{"Enabled":null}'),
     DATA.replace(b'"Stop"', b'{"Stop":null}'),
     DATA.replace(b'{"value":-15,"flag":null}', b'[-15,null]'),
@@ -33,6 +36,7 @@ GOOD = [
 ]
 BAD = [
     DATA.replace(b'null', b'{}'),
+    DATA.replace(b'"-3"', b'"-32769"'),
     DATA.replace(b'-12', b'[-12]'),
     DATA.replace(b'[1,2]', b'[1]'),
     DATA.replace(b'[1,2]', b'[1,2,3]'),
@@ -64,7 +68,7 @@ use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
 struct Unit;
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
 struct Count(i16);
 #[derive(Serialize, Deserialize)]
 struct Swap(u8, u8);
@@ -77,6 +81,8 @@ enum Change {
 enum Status { Enabled }
 #[derive(Serialize, Deserialize)]
 struct Record {
+    counts: BTreeMap<Count, u8>,
+    extra: BTreeMap<Option<Count>, u8>,
     status: Status, unit: Unit, amount: Count, pair: Swap, events: Vec<Change>,
 }
 
@@ -113,6 +119,8 @@ class LayoutTests(unittest.TestCase):
             JsonEncoder(Swap).encode(Count(2))
         with self.assertRaises(ValueError):
             JsonEncoder(dict[Unit, bool]).decode(b'{"null":true}')
+        with self.assertRaises(ValueError):
+            JsonEncoder(dict[Option[Count], bool]).encode({None: True})
 
     @unittest.skipUnless(os.getenv("FREENET_TEST_RUST"), "needs Rust")
     def test_serde(self):
