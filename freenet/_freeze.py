@@ -44,10 +44,11 @@ def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
         module, children = todo.pop()
         if module == "freenet.serde" or (
                 module == "freenet" and children in (
-                    ("BincodeEncoder",), ("serde",))):
+                    ("BincodeEncoder",), ("JsonEncoder",), ("serde",))):
             guest = Path(__file__).with_name("_guest_serde.py")
             found["freenet.serde"] = guest.read_text(encoding="utf-8"), False
-            found["freenet"] = "from freenet.serde import BincodeEncoder", True
+            init = "from freenet.serde import BincodeEncoder"
+            found["freenet"] = init, True
             continue
         if module == "freenet.typed" or (
                 module == "freenet" and children == ("typed",)):
@@ -102,4 +103,11 @@ def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
         for name, (source, package_flag) in found.items():
             if name != "freenet" and not name.startswith("freenet."):
                 found[name] = _serde_build.lower(source, True), package_flag
+        if ("JsonEncoder" in ast.unparse(tree)
+                or any("JsonEncoder" in body for name, (body, _) in
+                       found.items() if not name.startswith("freenet."))):
+            for helper in ("_json_codec", "_guest_json"):
+                path = Path(__file__).with_name(helper + ".py")
+                found["freenet." + helper] = path.read_text("utf-8"), False
+            found["freenet"] = found["freenet"][0] + ", JsonEncoder", True
     return found

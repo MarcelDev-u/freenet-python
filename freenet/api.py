@@ -63,12 +63,14 @@ _SURROGATE = re.compile(
 )
 
 
-def _decode_json(data: bytes) -> Any:
+def _decode_json(data: bytes, *, object_pairs_hook=None,
+                 parse_int=int) -> Any:
     if b"\\ud" in data or b"\\uD" in data:
         if any(m[1] for m in _SURROGATE.finditer(data)):
             raise ValueError("Unpaired surrogate in JSON")
     return json.loads(data.decode(), parse_constant=_reject_constant,
-                      parse_float=_finite_float)
+                      parse_float=_finite_float, parse_int=parse_int,
+                      object_pairs_hook=object_pairs_hook)
 
 
 def _raw(data: bytes) -> bytes:

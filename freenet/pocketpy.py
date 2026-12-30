@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 
 from . import _batch, _delegate_events, _freeze, _hooks, _serde_build
-from . import _validation
+from . import _json_build, _validation
 
 
 _BRIDGE = """#include <time.h>
@@ -130,8 +130,13 @@ def _bridge(source: str, root: Path) -> str:
                      f"data = {_quote(body)};")
     bridge = _BRIDGE.replace("MODULES", "\n    ".join(cases))
     if "freenet.serde" in modules:
-        bridge = bridge.replace("/* CODEC_CALLS */", _serde_build.NATIVE)
-        bridge = bridge.replace("/* CODEC_SETUP */", _serde_build.SETUP)
+        calls = _serde_build.NATIVE
+        setup = _serde_build.SETUP
+        if "freenet._json_codec" in modules:
+            calls += _json_build.NATIVE
+            setup += _json_build.SETUP
+        bridge = bridge.replace("/* CODEC_CALLS */", calls)
+        bridge = bridge.replace("/* CODEC_SETUP */", setup)
     return bridge
 
 
@@ -281,6 +286,8 @@ def prepare(directory: str | Path, *, root: Path | None = None,
     bridge = _bridge(dependencies, root or path)
     if _serde_build.NATIVE in bridge:
         code += _serde_build.CHECK
+    if _json_build.NATIVE in bridge:
+        code += _json_build.CHECK
     code, bridge = _contract_host.bind(names, code, bridge)
     if kind == "delegate":
         from . import _pocket_host

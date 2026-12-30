@@ -331,3 +331,95 @@ class BincodeEncoder(Generic[T]):
         if reader.pos != len(data):
             raise ValueError("Unexpected trailing bytes")
         return value
+
+
+def _json_plan(plan: _Plan):
+    kind, data = plan.kind, plan.data
+    if kind == "record":
+        return kind, data[1], data[0], lambda obj: data[0](**obj)
+    if kind == "integer":
+        return ("int", *data)
+    if kind == "float":
+        return kind, data.size
+    if kind == "NoneType":
+        return ("unit",)
+    if kind in ("list", "map"):
+        return (kind, *data)
+    if kind in ("enum", "variants"):
+        return kind, data[1]
+    return kind, data
+
+
+def _json_int(value, size, signed):
+    if type(value) is not int:
+        raise ValueError("Expected a JSON integer")
+    try:
+        value.to_bytes(size, "little", signed=signed)
+    except OverflowError as exc:
+        raise ValueError("Integer out of range") from exc
+    return value
+
+
+def _json_float(value, size, write):
+    import math
+    if type(value) is not float and (write or type(value) is not int):
+        raise ValueError("Expected a JSON number")
+    fmt = Struct("<f" if size == 4 else "<d")
+    try:
+        value = fmt.unpack(fmt.pack(float(value)))[0]
+    except OverflowError as exc:
+        raise ValueError("Float out of range") from exc
+    if not math.isfinite(value):
+        raise ValueError("Float out of range")
+    return value
+
+
+def _token(token: str) -> int | float:
+    # Rust reads -0 as a float. Larger integers can be float inputs.
+    if token == "-0" or len(token) > 40:
+        from .api import _finite_float
+        return _finite_float(token)
+    return int(token)
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON key")
+    return result
+
+
+class JsonEncoder(Generic[T]):
+    """Use the field names and types of a Rust JSON record."""
+
+    def __init__(self, schema: type[T], *, max_bytes: int = 64 * 1024**2,
+                 max_items: int = 1_000_000, max_depth: int = 64):
+        self._spec = BincodeEncoder(schema, max_bytes=max_bytes,
+                                    max_items=max_items, max_depth=max_depth)
+
+    def encode(self, value: T) -> bytes:
+        from .api import _encode_json
+        from ._json_codec import Transfer
+        spec = self._spec
+        tree = Transfer(True, spec._items).visit(spec._schema, value,
+                                                 spec._depth)
+        data = _encode_json(tree)
+        if len(data) > spec._bytes:
+            raise ValueError("JSON byte limit exceeded")
+        return data
+
+    def decode(self, data: bytes) -> T:
+        from .api import _decode_json
+        from ._json_codec import Transfer
+        spec = self._spec
+        if not isinstance(data, bytes):
+            raise TypeError("Supply bytes")
+        if len(data) > spec._bytes:
+            raise ValueError("JSON byte limit exceeded")
+        try:
+            tree = _decode_json(data, object_pairs_hook=_unique,
+                                parse_int=_token)
+        except RecursionError as exc:
+            raise ValueError("JSON nesting limit exceeded") from exc
+        return Transfer(False, spec._items).visit(spec._schema, tree,
+                                                  spec._depth)
