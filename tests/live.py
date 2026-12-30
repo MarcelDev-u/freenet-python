@@ -8,7 +8,7 @@ import secrets
 from tempfile import TemporaryDirectory
 import unittest
 
-from freenet import Client, wasm
+from freenet import Client, DelegateKey, NativeSession, bincode, wasm
 from freenet.node import Node
 
 
@@ -24,7 +24,40 @@ async def wait_for_flag(sub, key, index):
     raise AssertionError("The subscription ended before the update")
 
 
+async def exercise_native(url, code, delegate):
+    check = unittest.TestCase()
+    params = secrets.token_bytes(16)
+    echo = DelegateKey.from_code(delegate, params)
+    async with NativeSession(url) as session:
+        async def send(frame):
+            await session.send(frame)
+            return await session.recv(decode=bincode.decode)
+
+        put = await send(bincode.put(code, bytes(256), params))
+        key = put.key
+        reply = await send(bincode.get(key, fetch_contract=True))
+        check.assertEqual((reply.key, reply.code), (key, code))
+        change = bincode.update(key, bytes([8]), delta=True,
+                                code_hash=reply.code_hash)
+        check.assertEqual((await send(change)).key, key)
+        check.assertEqual((await send(bincode.get(key))).data[8], 1)
+        check.assertTrue((await send(bincode.subscribe(key))).subscribed)
+        removed = await send(bincode.unsubscribe(key))
+        check.assertTrue(removed.was_subscribed)
+        registered = await send(bincode.register(delegate, params))
+        check.assertEqual(registered.key, echo.instance)
+        try:
+            frame = bincode.messages(echo, b"ok", parameters=params)
+            batch = await send(frame)
+            check.assertEqual(batch.key, echo.instance)
+            check.assertEqual(batch.values[0].payload, b"ok")
+        finally:
+            check.assertEqual((await send(bincode.unregister(echo))).kind,
+                              "ok")
+
+
 async def exercise(url, code, delegate):
+    await exercise_native(url, code, delegate)
     check = unittest.TestCase()
     params = secrets.token_bytes(16)
     async with Client(url) as client, Client(url) as writer:
