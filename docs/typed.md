@@ -139,8 +139,8 @@ different codecs. Record keys and related IDs are dynamic, so mypy
 cannot check each value in `ctx.record` or `ctx.related`.
 
 The generic types exist only in the stubs. In client code use deferred
-annotations. In a shared PocketPy module use quoted annotations and omit
-future imports. See [the client checks](../tests/type_records.py).
+annotations. In a shared PocketPy module, use quoted annotations or
+`from __future__ import annotations`. See [the client checks](../tests/type_records.py).
 
 ```sh
 mypy tests/type_records.py --warn-unused-ignores --ignore-missing-imports

@@ -117,7 +117,8 @@ For the compiled example and Rust comparison, see
 
 - Use plain `@dataclass` with positional fields and no dataclass base.
   Declare each type before you use it. A quoted reference to the same
-  record is valid. Omit future imports. Use direct `BincodeEncoder(T)`
+  record is valid. You can use `from __future__ import annotations`.
+  Omit other future imports. Use direct `BincodeEncoder(T)`
   calls and write collection types in the call or field annotation.
 - Use `Enum` with one assignment per member. Define variants in the same
   order on each side. Avoid custom constructors and enum aliases.
