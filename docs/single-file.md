@@ -86,3 +86,36 @@ freenet-async build maximum --locked -o locked.wasm
 The first build creates `maximum.wasm` beside the directory. A directory
 named `example.v2` produces `example.v2.wasm`. The `--locked` option
 requires a project with an up-to-date `Cargo.lock`.
+
+## Let the SDK select the compiler
+
+Use `auto` for one Python file if you permit the SDK to bundle Python
+source and the PocketPy interpreter. The default stays `static`.
+
+```sh
+freenet-async build delegate.py --backend auto -o guest.wasm
+```
+
+The Python API also accepts this option.
+
+```python
+from freenet import wasm
+
+module = wasm.build_file("delegate.py", kind="delegate", backend="auto")
+```
+
+The SDK checks the syntax and required hooks. It tries static translation
+first. If translation fails, for example on a list comprehension or an
+unsupported import, the SDK tries PocketPy. Use a project for Rust or
+native hooks. Delegates that use the host context require static compilation
+in this mode. The SDK never changes compilers after a Cargo failure.
+
+PocketPy requires Zig 0.14.1. Install the SDK with the `wasm` extra or
+set `FREENET_ZIG` to the executable. The first PocketPy build downloads
+and verifies the runtime unless you provide the release files as described
+in `docs/pocketpy.md`.
+
+Anyone with the WASM can read bundled source. This includes whole imported
+modules from the project and installed Python packages. Remove secrets
+and check distribution rights before you share the module. PocketPy has
+different built-ins from CPython. Test the result on a local node.

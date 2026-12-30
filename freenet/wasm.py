@@ -195,10 +195,10 @@ def build(directory: str | Path, *, locked: bool = False,
     return _cargo(path, options, locked)
 
 
-def build_file(source: str | Path, *, backend: Backend = "static",
+def build_file(source: str | Path, *,
+               backend: Backend | Literal["auto"] = "static",
                kind: str = "contract", profile: Profile = "release") -> bytes:
-    """Build a Python file without a persistent Cargo project."""
-    compiler = _backend(backend)
+    """Build one file. Select auto to allow the PocketPy fallback."""
     options = _profile_args(profile)
     file = Path(source).resolve()
     if file.suffix != ".py":
@@ -207,16 +207,28 @@ def build_file(source: str | Path, *, backend: Backend = "static",
     with TemporaryDirectory() as tmp:
         path = create(Path(tmp) / "project", kind)
         (path / f"{kind}.py").write_text(text, encoding="utf-8")
+        selected: str = backend
+        assets = None
         try:
-            compiler.prepare(path, root=file.parent)
+            rust = None
+            if backend == "auto":
+                from . import _auto
+
+                rust = _auto.translate(text, kind, file)
+                selected = "static" if rust is not None else "pocketpy"
+            if rust is not None:
+                (path / "src/lib.rs").write_text(rust, encoding="utf-8")
+            else:
+                assets = _backend(selected).prepare(path, root=file.parent)
         except (ValueError, SyntaxError) as exc:
-            raise ValueError(f"{file} ({backend}): {exc}") from exc
+            raise ValueError(f"{file} ({selected}): {exc}") from exc
         target = os.environ.get("CARGO_TARGET_DIR")
         if not target:
             base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
             target = str(Path(base) / "freenet-async" / "target")
         options.extend(["--target-dir", str(Path(target).resolve())])
-        return _cargo(path, options, False)
+        return _cargo(path, options, False,
+                      assets if selected == "pocketpy" else None)
 
 
 def _module_name(directory: Path, locked: bool) -> str:

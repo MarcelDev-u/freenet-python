@@ -150,8 +150,8 @@ def main() -> None:
                        help="Python file or project folder")
     build.add_argument("-o", "--output", type=Path,
                        help="Write a .wasm file next to the source by default")
-    build.add_argument("--backend", choices=("static", "embedded"),
-                       help="Select a Python backend (default: static)")
+    build.add_argument("--backend", choices=("static", "embedded", "auto"),
+                       help="Default: static. Auto can bundle PocketPy.")
     build.add_argument("--kind", choices=("contract", "delegate"),
                        help="Treat delegate.py as a delegate by default")
     build.add_argument("--force", action="store_true",
