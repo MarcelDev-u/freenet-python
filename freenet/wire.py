@@ -11,8 +11,16 @@ from struct import Struct
 from time import monotonic
 
 import base58
-from blake3 import blake3
+from sys import platform
 from flatbuffers import Builder
+
+if platform == "emscripten":
+    from ._browser import digest as _digest
+else:
+    from blake3 import blake3
+
+    def _digest(data: bytes) -> bytes:
+        return blake3(data).digest()
 
 
 Key = bytes | str
@@ -76,19 +84,17 @@ def encode_key(key: bytes) -> str:
 
 
 def _instance(code_hash: bytes, parameters: bytes) -> bytes:
-    digest = blake3(code_hash)
-    digest.update(parameters)
-    return digest.digest()
+    return _digest(code_hash + parameters)
 
 
 def code_hash(code: bytes) -> bytes:
     """Return the raw 32-byte BLAKE3 hash of the WASM code."""
-    return blake3(code).digest()
+    return _digest(code)
 
 
 def contract_id(code: bytes, parameters: bytes = b"") -> bytes:
     """Calculate the instance ID from the WASM bytes and parameters."""
-    return _instance(blake3(code).digest(), parameters)
+    return _instance(_digest(code), parameters)
 
 
 class _Request(Builder):
@@ -177,7 +183,7 @@ def _prepare_put(code: bytes, state: bytes, parameters: bytes,
     states = _states(related)
     size = sum(len(data) + 96 for data in states.values())
     b = _Request(len(code) + len(state) + len(parameters) + size + 512)
-    digest = blake3(code).digest()
+    digest = _digest(code)
     code_hash = b.CreateByteVector(digest)
     data = b.table(b.CreateByteVector(code), code_hash)
     instance = _instance(digest, parameters)
@@ -352,7 +358,7 @@ def _contract(wrapper: _Table) -> Response:
         wasm = container.table(1)
         data = wasm.table(0)
         code = data.vector(0)
-        digest = blake3(code).digest()
+        digest = _digest(code)
         params = wasm.vector(1)
         inner = wasm.table(2)
         if (inner.table(0).instance() != key

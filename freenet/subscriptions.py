@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import AsyncContextManager
 
-from websockets.asyncio.client import ClientConnection
+from .transport import ClientConnection
 
 from . import wire
 from .transport import Transport, _receive, _send, deadline
