@@ -78,6 +78,29 @@ CONTRACT = """use freenet_stdlib::prelude::*;
 
 struct PythonContract;
 
+// Hook signatures also serve native extensions. Keep their Option ABI.
+// Consume any explicit rejection before returning from each entry point.
+thread_local! {
+    static REJECTION: std::cell::Cell<Option<ContractError>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[allow(dead_code)]
+fn reject<T>(error: ContractError) -> Option<T> {
+    REJECTION.set(Some(error));
+    None
+}
+
+fn checked<T>(run: impl FnOnce() -> Result<T, ContractError>)
+    -> Result<T, ContractError> {
+    REJECTION.set(None);
+    let result = run();
+    match REJECTION.take() {
+        Some(error) => Err(error),
+        None => result,
+    }
+}
+
 """
 
 _DEPENDENCIES = """fn dependencies(
@@ -116,6 +139,7 @@ impl ContractInterface for PythonContract {
         parameters: Parameters<'static>, state: State<'static>,
         related: RelatedContracts<'static>,
     ) -> Result<ValidateResult, ContractError> {
+        checked(|| {
         let params = parameters.as_ref();
 """
 
@@ -151,12 +175,14 @@ _VALIDATE_BODY = """        if validate(&state, params) != Some(true) {
         }
 """
 
-_UPDATE_START = """    }
+_UPDATE_START = """        })
+    }
 
     fn update_state(
         parameters: Parameters<'static>, state: State<'static>,
         updates: Vec<UpdateData<'static>>,
     ) -> Result<UpdateModification<'static>, ContractError> {
+        checked(|| {
         let params = parameters.as_ref();
         if validate(&state, params) != Some(true) {
             return Err(ContractError::InvalidState);
@@ -196,29 +222,34 @@ _UPDATE = """        let mut current = state.into_bytes();
 """
 
 
-_SUMMARY = """    }
+_SUMMARY = """        })
+    }
 
     fn summarize_state(
         parameters: Parameters<'static>, state: State<'static>,
     ) -> Result<StateSummary<'static>, ContractError> {
+        checked(|| {
         let params = parameters.as_ref();
         if validate(&state, params) != Some(true) {
             return Err(ContractError::InvalidState);
         }
         summarize(&state, params).map(StateSummary::from)
             .ok_or(ContractError::InvalidState)
+        })
     }
 
     fn get_state_delta(
         parameters: Parameters<'static>, state: State<'static>,
         summary: StateSummary<'static>,
     ) -> Result<StateDelta<'static>, ContractError> {
+        checked(|| {
         let params = parameters.as_ref();
         if validate(&state, params) != Some(true) {
             return Err(ContractError::InvalidState);
         }
         get_delta(&state, &summary, params).map(StateDelta::from)
             .ok_or(ContractError::InvalidState)
+        })
     }
 }
 """

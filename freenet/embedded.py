@@ -5,6 +5,7 @@ from pathlib import Path
 from struct import pack
 
 from . import _batch, _batch_compile, _delegate_host, _hooks, _imports, wasm
+from . import _rejection
 
 
 _HOOKS = _hooks.SIGNATURES
@@ -114,7 +115,8 @@ def _compile(source: str, kind: str, *,
     if not isinstance(source, str) or len(source.encode()) > 65536:
         raise ValueError("Supply at most 65536 bytes of Python text")
     try:
-        tree = _imports.resolve(_batch_compile.parse(source, kind), root)
+        tree = _batch_compile.parse(source, kind)
+        tree = _imports.resolve(_rejection.imports(tree, kind), root)
     except (SyntaxError, RecursionError) as exc:
         raise ValueError("Invalid Python source") from exc
     if sum(1 for _ in ast.walk(tree)) > 512:
@@ -156,6 +158,23 @@ def _compile(source: str, kind: str, *,
             # selects the Rust module without a bytecode file.
             result[fn.name] = b""
             continue
+        guard = ""
+        if kind == "contract":
+            for test, error in _rejection.guards(fn):
+                if test is None:
+                    guard += f"return reject({error});"
+                    break
+                flag, check = _expr(test, names)
+                if flag is not bool:
+                    raise ValueError("A rejection guard needs a boolean")
+                data = list(_VERSION + check)
+                guard += (f"if run(&{data}, &args)?.boolean()? "
+                          f"{{ return reject({error}); }}\n")
+            if guard:
+                result["guard:" + fn.name] = guard.encode()
+                if isinstance(fn.body[0], ast.Raise):
+                    result[fn.name] = _VERSION
+                    continue
         if (len(fn.body) != 1 or not isinstance(fn.body[0], ast.Return)
                 or fn.body[0].value is None):
             raise ValueError(f"Use one return expression in {fn.name}")
@@ -169,7 +188,7 @@ def _compile(source: str, kind: str, *,
     return result
 
 
-def _entry(name: str, inputs: tuple[str, ...]) -> str:
+def _entry(name: str, inputs: tuple[str, ...], guards=b"") -> str:
     entry = "process_message" if name == "process" else name
     signature = []
     args = []
@@ -184,7 +203,9 @@ def _entry(name: str, inputs: tuple[str, ...]) -> str:
     extract = "boolean" if name in _hooks.PREDICATES else "bytes"
     return f"""
 fn {entry}({', '.join(signature)}) -> Option<{out}> {{
-    run(include_bytes!("{name}.bin"), &[{', '.join(args)}])?.{extract}()
+    let args = [{', '.join(args)}];
+    {guards.decode()}
+    run(include_bytes!("{name}.bin"), &args)?.{extract}()
 }}
 """
 
@@ -201,11 +222,12 @@ def _write(path: Path, kind: str, programs: dict[str, bytes]) -> None:
         wrapper = _hooks.contract(programs, update=_batch_compile.DISPATCH
                                   if batch else "")
     glue = "".join(
-        _entry(k, v) if programs[k] else _hooks.rust_hook(k)
+        _entry(k, v, programs.get("guard:" + k, b"")) if programs[k]
+        else _hooks.rust_hook(k)
         for k, v in _HOOKS[kind].items() if k in programs
     )
     files = {f"{k}.bin": code for k, code in programs.items()
-             if code and k != "update_batch"}
+             if code and k in _HOOKS[kind]}
     runtime = _VM if files or batch else ""
     if batch:
         glue += batch.decode()

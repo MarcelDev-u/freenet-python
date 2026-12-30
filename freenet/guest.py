@@ -237,3 +237,40 @@ def _run_validation(hook, state, raw, parameters):
             encoded += key
         return encoded
     return b"\x00" if result is True else b"\x01"
+
+
+class ContractError(Exception):
+    """Reject the current operation with a Freenet error."""
+
+
+class Deser(ContractError):
+    tag = 0
+
+
+class InvalidUpdate(ContractError):
+    tag = 1
+
+
+class InvalidState(ContractError):
+    tag = 3
+
+
+class InvalidDelta(ContractError):
+    tag = 4
+
+
+class Other(ContractError):
+    tag = 5
+
+
+def _protect(hook):
+    def call(*args):
+        try:
+            return hook(*args)
+        except ContractError as error:
+            message = str(error)
+            tag = error.tag
+            if tag == 1 and message:
+                tag = 2
+            return (bytes([tag]) + message.encode(),)
+    return call

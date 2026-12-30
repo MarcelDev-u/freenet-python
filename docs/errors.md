@@ -42,3 +42,34 @@ For direct access, pass a complete native `Result::Err` frame to
 `freenet.errors.decode_error(frame)`. The function returns an exception.
 Use `raise decode_error(frame)` to raise it. Invalid frames and unknown
 variants raise `ProtocolError`.
+
+## Reject a contract operation
+
+Use named imports from `freenet.guest`. Use a leading guard or an
+unconditional raise in a static or embedded contract. Supply a literal
+message. PocketPy can also calculate a reason at run time.
+
+```python
+from freenet.guest import InvalidUpdate, InvalidDelta
+
+
+def update(state, data, delta):
+    if len(data) != 1:
+        raise InvalidDelta()
+    if data[0] > state[0]:
+        raise InvalidUpdate("Insufficient balance")
+    return data
+```
+
+| Exception | Rust contract error |
+| --- | --- |
+| InvalidUpdate() | InvalidUpdate |
+| InvalidUpdate("reason") | InvalidUpdateWithInfo |
+| InvalidDelta() | InvalidDelta |
+| InvalidState() | InvalidState |
+| Deser("reason") | Deser |
+| Other("reason") | Other |
+
+The reason crosses the WASM boundary. Core decides which details reach a
+client. Use only public information in rejection messages. Other Python
+exceptions keep the generic error path.
