@@ -169,6 +169,12 @@ object has three fields.
 A combined update has both fields. An empty field contains `b""`.
 Test for `None` to distinguish a missing field from an empty field.
 
+Use `item.size()` to count the state and delta bytes plus 32 bytes for
+a related ID when present. This excludes variant tags and length prefixes.
+Use `item.unwrap_delta()` when only a local delta is allowed. It returns
+the delta, including an empty one, and raises `InvalidUpdate` for combined
+updates, states and all related updates.
+
 The SDK validates the current state and the final state. The batch hook
 must check all incoming data, including related IDs and state bytes.
 The `related_keys` and `validate_related` hooks still apply during state
