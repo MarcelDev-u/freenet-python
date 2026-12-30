@@ -114,3 +114,46 @@ expand the total cost beyond twice the frame size.
 
 Use [delegate host operations](delegate-host.md) for context, secrets,
 local contract state and child delegates in both Python backends.
+
+## Inspect the WASM boundary
+
+Use `freenet.delegate_abi` in a local test harness or a WASM host.
+Each function reads or writes one complete bincode buffer for
+`freenet-stdlib` 0.12.4. These functions do not send a network request.
+The application client accepts only application messages and user
+responses. Do not trust an origin or a sender key from application data.
+Only the runtime can verify the caller.
+
+```python
+from freenet import delegate_abi as abi
+
+event = abi.NodeStarted(down_since_ms=None)
+assert abi.decode_inbound(abi.encode_inbound(event)) == event
+
+read = abi.ContractRequest("get", bytes(32), context=b"ticket")
+raw = abi.encode_result((read,))
+assert abi.decode_result(raw) == (read,)
+```
+
+| Buffer | Functions | Python values |
+| --- | --- | --- |
+| Caller | `encode_origin`, `decode_origin` | `None` for an empty buffer, a 32-byte web app ID or a `DelegateKey` |
+| Event | `encode_inbound`, `decode_inbound` | `ApplicationMessage`, `UserInputResponse`, `DelegateMessage`, `GetContractResponse`, `ContractResult`, `ContractNotification`, `WakeupFired`, `Installed` or `NodeStarted` |
+| Action | `encode_outbound`, `decode_outbound` | `ApplicationMessage`, `DelegateMessage`, `RequestUserInput`, `ContextUpdated`, `ContractRequest`, `PutContractRequest` or `UpdateContractRequest` |
+| Return value | `encode_result`, `decode_result` | A tuple of actions or `DelegateError("deser", text)` or `DelegateError("other", text)` |
+
+Use `"get"`, `"subscribe"` or `"unsubscribe"` for a `ContractRequest`.
+For a `ContractResult`, use `"put"`, `"update"`, `"subscribe"` or
+`"unsubscribe"`. An error of `None` means success. For a GET, `None`
+means no state. Empty bytes indicate an available empty state.
+
+On `UpdateContractRequest`, use `delta=True` for a delta only or
+`extra_delta=` for a state and a delta. Set `related_to=` to supply
+a related update. The codec preserves each message's `context` and
+`processed` fields before the node handles it. Node support for an
+action can vary. Core 1.0.1 rejects delegate unsubscribe requests.
+
+Decoders raise `ProtocolError` on malformed or trailing data. They
+reject contexts of 409600 bytes or more, inconsistent contract keys,
+duplicate related IDs and collections above one million entries.
+A valid delegate error is a return value.
