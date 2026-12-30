@@ -86,9 +86,8 @@ parameters. Select the profile before you publish the contract.
 
 ## Start from the command line
 
-If the Freenet node also uses the command `freenet`, use
-`python -m freenet` for the SDK. Select the Python environment that
-contains the SDK.
+Use `freenet-async` or `python -m freenet` in the SDK environment.
+Use `freenet` to run the node.
 
 | Goal | Backend | What runs on the node |
 | --- | --- | --- |
@@ -105,10 +104,10 @@ Create a one-byte register. An update keeps the greater of the two bytes.
 Use a new directory for each project and a new file for each output.
 
 ```sh
-freenet init maximum --backend static
-freenet build maximum --profile size -o maximum.wasm
-freenet init other --backend embedded --source maximum/contract.py
-freenet build other --profile size -o other.wasm
+freenet-async init maximum --backend static
+freenet-async build maximum --profile size -o maximum.wasm
+freenet-async init other --backend embedded --source maximum/contract.py
+freenet-async build other --profile size -o other.wasm
 ```
 
 The second project has its own copy of the source. Edit
@@ -117,9 +116,9 @@ Use the following commands to create a delegate that adds the prefix
 `echo:` to each application message.
 
 ```sh
-freenet build other --locked --profile size -o next.wasm
-freenet init echo --kind delegate --backend embedded
-freenet build echo -o echo.wasm
+freenet-async build other --locked --profile size -o next.wasm
+freenet-async init echo --kind delegate --backend embedded
+freenet-async build echo -o echo.wasm
 ```
 
 To test both Python routes, start a disposable local node. From the

@@ -65,3 +65,24 @@ class BuildCommands(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.cli("build", self.root, "-o", other)
         self.assertFalse(other.exists())
+
+    @patch("freenet.__main__.Client")
+    def test_put_and_update(self, client):
+        code = self.root / "example.wasm"
+        data = self.root / "state"
+        params = self.root / "params"
+        code.write_bytes(b"wasm")
+        data.write_bytes(b"\x00\xff")
+        params.write_bytes(b"parameters")
+        session = client.return_value.__aenter__.return_value
+        session.deploy.return_value.address = "address"
+        url = "ws://localhost:9000"
+        out = self.cli("put", code, data, "--parameters", params, "--url", url)
+        self.assertEqual(out, "address\n")
+        self.assertEqual(client.call_args.args[0], url)
+        session.deploy.assert_awaited_once_with(
+            b"wasm", b"\x00\xff", parameters=b"parameters")
+        self.cli("update", "address", data)
+        session.update.assert_awaited_with("address", b"\x00\xff", delta=False)
+        self.cli("update", "address", data, "--delta")
+        session.update.assert_awaited_with("address", b"\x00\xff", delta=True)

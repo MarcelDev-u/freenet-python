@@ -52,20 +52,41 @@ def _build(args: argparse.Namespace) -> None:
     print(f"{args.output} ({len(code)} bytes)")
 
 
-async def _read(args: argparse.Namespace) -> bytes:
+async def _request(args: argparse.Namespace) -> None:
     async with Client(args.url, token=os.getenv("FREENET_TOKEN")) as client:
-        return await client[args.key].read()
+        if args.command == "get":
+            sys.stdout.buffer.write(await client[args.key].read())
+        elif args.command == "put":
+            params = args.parameters
+            contract = await client.deploy(
+                args.wasm.read_bytes(), args.state.read_bytes(),
+                parameters=params.read_bytes() if params else b"",
+            )
+            print(contract.address)
+        else:
+            await client.update(args.key, args.data.read_bytes(),
+                                delta=args.delta)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="freenet")
+    parser = argparse.ArgumentParser(prog="freenet-async")
     commands = parser.add_subparsers(dest="command", required=True)
     key = commands.add_parser("id", help="Calculate the contract key offline")
     key.add_argument("wasm", type=Path)
     key.add_argument("--parameters", type=Path)
     read = commands.add_parser("get", help="Write raw state to stdout")
     read.add_argument("key")
-    read.add_argument("--url", default=DEFAULT_URL)
+    put = commands.add_parser("put", help="Publish and print the key")
+    put.add_argument("wasm", type=Path)
+    put.add_argument("state", type=Path)
+    put.add_argument("--parameters", type=Path)
+    update = commands.add_parser("update", help="Send a state or delta")
+    update.add_argument("key")
+    update.add_argument("data", type=Path)
+    update.add_argument("--delta", action="store_true",
+                        help="Send a delta instead of a complete state")
+    for command in (read, put, update):
+        command.add_argument("--url", default=DEFAULT_URL)
     init = commands.add_parser("init", help="Create a new WASM project")
     init.add_argument("directory", type=Path)
     init.add_argument("--backend", choices=get_args(wasm.Backend),
@@ -91,7 +112,7 @@ def main() -> None:
             data = params.read_bytes() if params else b""
             print(encode_key(contract_id(args.wasm.read_bytes(), data)))
         else:
-            sys.stdout.buffer.write(asyncio.run(_read(args)))
+            asyncio.run(_request(args))
     except asyncio.TimeoutError:
         parser.exit(1, "The request timed out.\n")
     except (ValueError, NodeError, ProtocolError, TransportError,

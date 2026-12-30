@@ -37,7 +37,7 @@ dev = [
 ]
 
 [project.scripts]
-freenet = "freenet.__main__:main"
+freenet-async = "freenet.__main__:main"
 
 [tool.setuptools]
 packages = ["freenet"]
