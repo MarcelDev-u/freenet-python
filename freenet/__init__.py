@@ -15,11 +15,11 @@ from .node import Diagnostics, Node
 from .transport import Transport, TransportError
 from .wire import (
     ContractNotFound, NodeError, ProtocolError, Response, contract_id,
-    decode_key, encode_key,
+    ContractKey, decode_key, encode_key,
 )
 
 __all__ = [
-    "BincodeEncoder", "JsonEncoder",
+    "BincodeEncoder", "JsonEncoder", "ContractKey",
     "NativeSession", "NativeStream", "StreamHeader",
     "ApplicationMessage", "ContextUpdated", "Delegate", "DelegateKey",
     "DelegateResponse", "RequestUserInput", "UserInputResponse",

@@ -5,7 +5,7 @@ at 7c313830. Union tags start at one. Zero means no value.
 """
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from secrets import randbits
 from struct import Struct
 from time import monotonic
@@ -23,7 +23,35 @@ else:
         return blake3(data).digest()
 
 
-Key = bytes | str
+@dataclass(frozen=True, slots=True)
+class ContractKey:
+    """Identify a contract by its instance ID. Keep the hash for updates."""
+
+    instance: bytes
+    code_hash: bytes = field(compare=False)
+
+    def __post_init__(self) -> None:
+        for value in (self.instance, self.code_hash):
+            if not isinstance(value, bytes) or len(value) != 32:
+                raise ValueError("A contract key needs two 32-byte values")
+
+    @classmethod
+    def from_hash(cls, digest: bytes | str,
+                  parameters: bytes = b"") -> "ContractKey":
+        raw = decode_key(digest)
+        return cls(_instance(raw, parameters), raw)
+
+    @classmethod
+    def from_code(cls, code: bytes,
+                  parameters: bytes = b"") -> "ContractKey":
+        return cls.from_hash(code_hash(code), parameters)
+
+    @property
+    def address(self) -> str:
+        return encode_key(self.instance)
+
+
+Key = bytes | str | ContractKey
 Related = Mapping[Key, bytes] | Mapping[bytes, bytes] | Mapping[str, bytes]
 CHUNK_SIZE = 256 * 1024
 CHUNK_THRESHOLD = 2 * CHUNK_SIZE
@@ -70,6 +98,8 @@ class Response:
 
 def decode_key(key: Key) -> bytes:
     """Accept a raw instance ID or its Base58 form."""
+    if isinstance(key, ContractKey):
+        return key.instance
     if isinstance(key, str):
         if not 32 <= len(key) <= 44 or key.strip() != key:
             raise ValueError("Invalid Base58 key")
@@ -200,10 +230,20 @@ def _prepare_put(code: bytes, state: bytes, parameters: bytes,
     return instance, digest, b.contract(1, body)
 
 
-def update(key: Key, data: bytes, *, code_hash: bytes, delta: bool = False,
+def _update_hash(key: Key, digest: bytes | None) -> bytes | None:
+    if isinstance(key, ContractKey):
+        if digest is not None and digest != key.code_hash:
+            raise ValueError("Code hash does not match the contract key")
+        return key.code_hash
+    return digest
+
+
+def update(key: Key, data: bytes, *, code_hash: bytes | None = None,
+           delta: bool = False,
            extra_delta: bytes | None = None,
            related_to: Key | None = None) -> bytes:
     """Encode a state, a delta, or both for a contract or a dependency."""
+    code_hash = _update_hash(key, code_hash)
     if not isinstance(code_hash, bytes) or len(code_hash) != 32:
         raise ValueError("Expected a 32-byte code hash")
     if delta and extra_delta is not None:

@@ -19,7 +19,7 @@ from .transport import TransportError, deadline
 from .delegates import Delegates
 
 T = TypeVar("T")
-Key = str | bytes
+Key = wire.Key
 Related = (Mapping[Key, bytes | None] | Mapping[str, bytes | None]
            | Mapping[bytes, bytes | None])
 
@@ -186,6 +186,7 @@ class Client(Delegates, Subscriptions):
                      related_to: Key | None = None,
                      code_hash: bytes | None = None) -> wire.Response:
         """Send a state, a delta, or both. Fetch missing code hashes."""
+        code_hash = wire._update_hash(key, code_hash)
         key = wire.decode_key(key)
         if delta and extra_delta is not None:
             raise ValueError("A delta cannot have an extra delta")
@@ -289,6 +290,7 @@ class Contract(Generic[T]):
     def __init__(self, client: Client, key: Key, codec: StateCodec[T]) -> None:
         self.client = client
         self.key = wire.decode_key(key)
+        self._target = key if isinstance(key, wire.ContractKey) else self.key
         self.codec = codec
 
     @property
@@ -304,7 +306,7 @@ class Contract(Generic[T]):
     async def write(self, state: T, *,
                     extra_delta: bytes | None = None) -> wire.Response:
         """Submit a complete state and an optional binary delta."""
-        return await self.client.update(self.key, self.codec.encode(state),
+        return await self.client.update(self._target, self.codec.encode(state),
                                         extra_delta=extra_delta)
 
     async def update_related(
@@ -312,12 +314,12 @@ class Contract(Generic[T]):
         extra_delta: bytes | None = None,
     ) -> wire.Response:
         """Send the related contract data to this contract."""
-        return await self.client.update(self.key, data, related_to=key,
+        return await self.client.update(self._target, data, related_to=key,
                                         delta=delta, extra_delta=extra_delta)
 
     async def delta(self, data: bytes) -> wire.Response:
         """Submit a delta in the format that the contract requires."""
-        return await self.client.update(self.key, data, delta=True)
+        return await self.client.update(self._target, data, delta=True)
 
     @overload
     def watch(
