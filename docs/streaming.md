@@ -52,3 +52,31 @@ seconds ago. Use `remove_stream(stream_id)` to discard one earlier.
 A `StreamError` carries a `kind` such as `duplicate_chunk` or
 `total_chunks_mismatch`. The socket decoder still treats expired
 streams as protocol errors.
+
+## Feed a reader without a socket
+
+Use a stream pair to test consumers or supply data from your own
+transport. Put both ends on one event loop. Closing the sender signals
+the end of the data. A context manager closes it automatically.
+
+```python
+from freenet.streaming import StreamHeader, ws_stream_pair
+
+async def read_bytes():
+    reader, sender = ws_stream_pair(StreamHeader(1, 3, "raw"))
+    with sender:
+        sender.send_chunk(b"a")
+        sender.send_chunk(b"bc")
+    return await reader.assemble()
+```
+
+Choose one reader per pair. Use `async for chunk in reader` to get
+each chunk in arrival order without validating the length. Close the
+reader if you stop early. A sender with a closed reader raises
+`wire.StreamError` on its next write. The local queue is unbounded.
+Apply backpressure before feeding it from a network.
+
+For assembly, the declared size cannot exceed 64 MiB. Like the Rust
+stream pair, `assemble()` rejects a short payload or an overrun of more
+than 256 KiB. It returns all bytes in an accepted payload. Native socket
+streams still check their own headers and exact byte counts.
