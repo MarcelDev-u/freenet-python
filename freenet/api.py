@@ -54,7 +54,7 @@ class DeltaError(ValueError):
 
 
 def _check(response: wire.Response, kind: str, key: bytes) -> None:
-    if response.kind != kind:
+    if not response._matches_kind(kind):
         raise wire.ProtocolError(f"Expected {kind}. Got {response.kind}.")
     if response.key != key:
         raise wire.ProtocolError("The response has a different contract key.")
