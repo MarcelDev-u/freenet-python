@@ -146,6 +146,46 @@ annotations. In a shared PocketPy module, use quoted annotations or
 mypy tests/type_records.py --warn-unused-ignores --ignore-missing-imports
 ```
 
+## Port a Rust TypedContract
+
+Use `freenet.typed.TypedContract` for one complete state. It does not
+add record headers. Supply your hooks and the same codecs as the Rust
+contract. The parameter codec defaults to raw bytes. The summary and
+delta codecs default to the state codec.
+
+```python
+from freenet import BincodeEncoder, JsonEncoder
+from freenet.serde import U8, U16
+from freenet.typed import TypedContract
+
+model = TypedContract(Counter(), state=JsonEncoder(U16),
+                      parameters=BincodeEncoder(U8),
+                      summary=BincodeEncoder(U16), delta=BincodeEncoder(U8))
+```
+
+See [the Counter hooks](../tests/test_typed_contract.py) and the
+[matching Rust contract](../tests/typed_contract.rs). Use
+`model.validate`, `model.update_batch`, `model.summarize` and
+`model.get_delta` inside the four guest functions.
+
+- `instance_id(parameters)` must return 32 bytes.
+- `verify(value, parameters, related)` returns a Boolean or a request.
+- `merge(value, parameters, change, related)` returns the next state or
+  a request. Each local change sees the previous result. A request
+  stops the batch before later changes are decoded.
+- `summarize(value, parameters)` returns the summary.
+- `delta(value, parameters, known)` returns the delta.
+
+Use `status, value = related.get(other_model, other_parameters)`.
+The lookup decodes only the requested state. Check the status even
+if the value is empty. The possible results are `found`, `pending`,
+`not_found` and `not_requested`. Use `related.request(key)` and
+return `related.requirements()` for a one-time request.
+
+Each local change can read the last related state for each key in the
+batch. A related delta alone does not supply a state. Use the field
+model `Contract` when you need to process related deltas directly.
+
 ## Compose a variable number of child states
 
 Use `Vector(component, initial, merge_summary, merge_delta)` as the
