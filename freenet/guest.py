@@ -274,3 +274,22 @@ def _protect(hook):
                 tag = 2
             return (bytes([tag]) + message.encode(),)
     return call
+
+
+class DelegateError(Exception):
+    """Reject a delegate message with a public reason."""
+
+    tag = 1
+
+
+class DelegateDeser(DelegateError):
+    """Reject a message that the delegate cannot decode."""
+
+    tag = 0
+
+
+def _delegate_call(process, *args):
+    try:
+        return process(*args)
+    except DelegateError as error:
+        return (bytes([error.tag]) + str(error).encode(),)

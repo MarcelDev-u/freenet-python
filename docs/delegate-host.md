@@ -240,3 +240,25 @@ For a network-mode test, set `FREENET_TEST_URL` to the WebSocket URL
 of a disposable node in an isolated loopback network. Run
 `python -m tests.live_delegate_events`. This test publishes contracts,
 updates their state and registers and removes test delegates.
+
+## Reject a message
+
+Import `DelegateDeser` for invalid input data and `DelegateError` for
+other failures. Supply a public reason. Do not include secrets.
+
+```python
+from freenet.guest import DelegateDeser, DelegateError
+
+
+def process(data, params):
+    if not data:
+        raise DelegateDeser("Missing profile")
+    if data == b"blocked":
+        raise DelegateError("Permission denied")
+    return data
+```
+
+PocketPy accepts a computed string. Static and embedded delegates accept
+a string literal or an expression that returns UTF-8 bytes. Invalid UTF-8
+and unexpected exceptions produce the generic error. Rejection discards
+pending replies. It cannot undo host calls that already finished.

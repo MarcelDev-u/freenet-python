@@ -232,6 +232,25 @@ class _Program:
             else:
                 _fail(stmt, "Use an assignment, a write or an early return")
         end = body[-1]
+        if isinstance(end, ast.Raise):
+            call = end.exc
+            variants = {"DelegateError": "Other", "DelegateDeser": "Deser"}
+            if (not isinstance(call, ast.Call) or end.cause or call.keywords
+                    or not isinstance(call.func, ast.Name)
+                    or call.func.id not in variants or len(call.args) != 1):
+                _fail(end, "Raise DelegateError or DelegateDeser with text")
+            reason = call.args[0]
+            if (isinstance(reason, ast.Constant)
+                    and isinstance(reason.value, str)):
+                text = f"&{list(reason.value.encode())}"
+            else:
+                kind, text = self.expression(reason)
+                if kind != "bytes":
+                    _fail(reason, "Supply text or UTF-8 bytes")
+            variant = variants[call.func.id]
+            lines.append(f"return delegate_reject(DelegateError::{variant}("
+                         f"std::str::from_utf8({text}).ok()?.to_owned()));")
+            return "\n".join(lines)
         if (self.callbacks and isinstance(end, ast.Return)
                 and (end.value is None or isinstance(end.value, ast.Constant)
                      and end.value.value is None)):
@@ -259,6 +278,10 @@ def translate(tree: ast.Module, *, interpreted: bool) -> str | None:
     fn = tree.body[0]
     args = fn.args
     actual = args.posonlyargs + args.args
+    if (fn.name == "process" and len(actual) in (1, 2)
+            and any(isinstance(n, ast.Raise) for n in ast.walk(fn))):
+        actual.extend([ast.arg(arg="_sdk_params"), ast.arg(arg="_sdk_ctx")]
+                      [len(actual) - 1:])
     if fn.name != "process" or len(actual) not in (3, 4):
         return None
     callbacks = len(actual) == 4
