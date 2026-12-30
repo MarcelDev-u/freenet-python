@@ -65,6 +65,9 @@ class Vector(Generic[_T, _S, _D, _P]):
               ctx: Context[_P]) -> _D: ...
 
 class Field(Generic[_T, _S, _D, _P]):
+    def as_contract(self, instance_id: Callable[[_P], bytes],
+                    parameters: StateCodec[_P] | None = ...
+                    ) -> TypedContract[_T, _S, _D, _P]: ...
     component: _Component[_T, _S, _D, _P]
     state: StateCodec[_T]
     summary: StateCodec[_S]
