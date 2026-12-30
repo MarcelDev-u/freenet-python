@@ -139,13 +139,15 @@ class Requirements:
     """A request for related states before the update can finish."""
 
     def __init__(self, requests):
-        self.requests = tuple(requests)
-        if not self.requests:
-            raise ValueError("Supply at least one contract ID")
-        for key, mode in self.requests:
+        modes = {}
+        for key, mode in requests:
             _check_key(key)
             if not isinstance(mode, bool):
                 raise TypeError("Use a boolean subscription flag")
+            modes[key] = mode or modes.get(key, False)
+        if not modes:
+            raise ValueError("Supply at least one contract ID")
+        self.requests = tuple(modes.items())
 
 
 def requires(*keys, subscribe=False):

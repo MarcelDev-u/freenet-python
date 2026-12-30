@@ -179,7 +179,8 @@ Return `requires(key)` to request state once. Return
 `requires(key, subscribe=True)` to request state and a subscription.
 For mixed modes use `requires(first, (second, True))`. The modes map to
 `StateOnce` and `StateThenSubscribe` in the Rust SDK. Core controls actual
-subscription delivery.
+subscription delivery. The SDK keeps the first occurrence of each ID.
+If any request for that ID specifies a subscription, the SDK keeps it.
 
 A request returns no new state. Ask for all missing IDs in one call.
 Core can retry the hook with related states in the batch. Check each
