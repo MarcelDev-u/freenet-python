@@ -244,9 +244,10 @@ def authenticate(token: str) -> bytes:
 class StreamError(ProtocolError):
     """The stream cannot accept a chunk."""
 
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, **details: int):
         super().__init__(message)
         self.kind = kind
+        self.details = details
 
 
 def ensure_chunkable(size: int) -> None:
@@ -254,8 +255,10 @@ def ensure_chunkable(size: int) -> None:
     if type(size) is not int or size < 0:
         raise ValueError("Expected a nonnegative byte count")
     if size > CHUNK_SIZE * MAX_CHUNKS:
+        total = (size + CHUNK_SIZE - 1) // CHUNK_SIZE
         raise StreamError("total_chunks_too_large",
-                          "Message exceeds the stream limit")
+                          "Message exceeds the stream limit",
+                          total=min(total, 2**32 - 1), max=MAX_CHUNKS)
 
 
 def _number(value: int) -> None:
@@ -529,9 +532,11 @@ class ReassemblyBuffer:
         if not total:
             raise StreamError("zero_total_chunks", "Missing chunks")
         if total > MAX_CHUNKS:
-            raise StreamError("total_chunks_too_large", "Too many chunks")
+            raise StreamError("total_chunks_too_large", "Too many chunks",
+                              total=total, max=MAX_CHUNKS)
         if index >= total:
-            raise StreamError("index_out_of_range", "Invalid chunk index")
+            raise StreamError("index_out_of_range", "Invalid chunk index",
+                              stream_id=stream_id, index=index, total=total)
         for key, state in list(self._streams.items()):
             if now - state.start >= 60:
                 self.remove_stream(key)
@@ -539,14 +544,21 @@ class ReassemblyBuffer:
         if stream is None:
             if len(self._streams) >= MAX_CONCURRENT_STREAMS:
                 raise StreamError("too_many_concurrent_streams",
-                                  "Too many streams")
+                                  "Too many streams",
+                                  count=len(self._streams),
+                                  max=MAX_CONCURRENT_STREAMS)
             stream = _Stream(now, total, {})
         if total != stream.total:
-            raise StreamError("total_chunks_mismatch", "Chunk count changed")
+            raise StreamError("total_chunks_mismatch", "Chunk count changed",
+                              stream_id=stream_id, expected=stream.total,
+                              actual=total)
         if index in stream.parts:
-            raise StreamError("duplicate_chunk", "Duplicate chunk")
+            raise StreamError("duplicate_chunk", "Duplicate chunk",
+                              stream_id=stream_id, index=index)
         if self._pending + len(data) > self.max_size:
-            raise StreamError("overflow", "Streams exceed the size limit")
+            raise StreamError("overflow", "Streams exceed the size limit",
+                              received=self._pending + len(data),
+                              expected=self.max_size)
         self._streams[stream_id] = stream
         self._pending += len(data)
         stream.parts[index] = data

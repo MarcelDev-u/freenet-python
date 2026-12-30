@@ -42,6 +42,7 @@ class PairTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(StreamError) as error:
             sender.send_chunk(b"ab")
         self.assertEqual(error.exception.kind, "channel_closed")
+        self.assertEqual(error.exception.details, {})
         handle, sender = ws_stream_pair(StreamHeader(1, 2, "raw"))
         del handle
         gc.collect()
@@ -61,5 +62,8 @@ class PairTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(StreamError) as error:
                     await handle.assemble()
                 self.assertEqual(error.exception.kind, kind)
+                self.assertEqual(error.exception.details, {
+                    "received": n, "expected": min(size, 64 << 20),
+                })
             else:
                 self.assertEqual(await handle.assemble(), bytes(n))
