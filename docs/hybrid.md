@@ -3,7 +3,8 @@
 Use a Rust hook when one operation needs a WASM-compatible crate or
 logic outside the Python subset. Both Python backends support this.
 Start with a trusted project. Replace the body of a hook with a single
-ellipsis. This declaration selects the Rust file at build time.
+ellipsis. Supply one Rust file for the hook. You can also use
+[C or C++](native-hooks.md) for a freestanding implementation.
 
 ```python
 def update(state, data, delta):
@@ -29,8 +30,8 @@ Return `Option<bool>` for validation or `Option<Vec<u8>>` for other
 hooks. Return `None` if the operation fails.
 
 Add any required WASM-compatible dependencies to Cargo.toml. Each
-build preserves these files. Cargo checks that the file exists and
-the function signature matches. An ellipsis in a two-argument
+build preserves these files. The builder checks that the file exists.
+Cargo checks the function signature. An ellipsis in a two-argument
 `process` hook selects `src/process.rs` for a simple delegate. For the
 full delegate interface use the Rust backend.
 
