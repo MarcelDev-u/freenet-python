@@ -80,7 +80,8 @@ class NativeSession:
         self._started = False
         self._lock = asyncio.Lock()
         self._reading = False
-        self._read_lock = asyncio.Lock()
+        self._read_idle = asyncio.Event()
+        self._read_idle.set()
         self._inbox = _Inbox(max_size)
         self._pending: bytes | str | None = None
         self._next_id = 0
@@ -148,27 +149,31 @@ class NativeSession:
 
         queue = self._inbox
         while not ready():
-            async with self._read_lock:
-                # A different reader can receive this reply before the lock.
-                if ready():
-                    return
-                if self._pending is None:
+            if self._pending is None:
+                if not self._read_idle.is_set():
+                    await self._read_idle.wait()
+                    continue
+                # One task reads the socket. All others must recheck their
+                # replies before they wait for another network frame.
+                self._read_idle.clear()
+                try:
                     self._pending = await self._receive()
                     self._socket()
-                try:
-                    queue.push(self._pending)
-                except _Full:
-                    # recv() holds the only claim. It cannot consume a
-                    # second reply to make space for the first one.
-                    if self._reading and not any(
-                            r is not reply and r not in queue.waiting
-                            and not r.cancelled for r in queue.active):
-                        raise
-                    queue.space.clear()
-                else:
-                    self._pending = None
-                    continue
-            # Release the read lock so other handles can drain their data.
+                finally:
+                    self._read_idle.set()
+            try:
+                queue.push(self._pending)
+            except _Full:
+                # A sequential reader cannot claim a second reply to
+                # make space for the first one.
+                if self._reading and not any(
+                        r is not reply and r not in queue.waiting
+                        and not r.cancelled for r in queue.active):
+                    raise
+                queue.space.clear()
+            else:
+                self._pending = None
+                continue
             async with deadline(self._node._timeout):
                 await queue.space.wait()
 
