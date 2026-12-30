@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from freenet import JsonEncoder
+from freenet import BincodeEncoder, JsonEncoder
 from freenet.serde import I16, U8, U128
 from tests.test_guest_serde import build, process
 from tests.test_serde import CRATE
@@ -32,17 +32,24 @@ BAD = [DATA.replace(b"-32768", key)
 ]
 GUEST = """
 from enum import Enum
-from freenet import JsonEncoder
+from freenet import BincodeEncoder, JsonEncoder
 from freenet.serde import I16, U8, U128
 
 class Mode(Enum):
     Enabled = 1
 
+wide = BincodeEncoder(dict[U128, U8])
 codec = JsonEncoder(tuple[dict[I16, U8], dict[bool, U8],
                           dict[Mode, U8], dict[U128, U8]])
 
 def process(message):
     try:
+        if message[0] != 91:
+            table = wide.decode(message)
+            for key, value in table.items():
+                if table[key] != value:
+                    return b"lookup failed"
+            return wide.encode(table)
         return codec.encode(codec.decode(message))
     except ValueError:
         return b"rejected"
@@ -100,6 +107,9 @@ class JsonKeyTests(unittest.TestCase):
     def test_guest(self):
         with TemporaryDirectory() as tmp:
             guest = build(Path(tmp), GUEST, "delegate")
+            wide = BincodeEncoder(dict[U128, U8])
+            payload = wide.encode({2**127 + 1: 9, 2**128 - 1: 3})
+            self.assertEqual(process(guest, payload), payload)
             for frame in [DATA] + BAD:
                 with self.subTest(frame=frame):
                     reply = process(guest, frame)

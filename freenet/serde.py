@@ -350,6 +350,15 @@ def _json_plan(plan: _Plan):
     return kind, data
 
 
+def _json_int_key(value, write):
+    if write:
+        return str(value)
+    number = int(value)
+    if str(number) != value:
+        raise ValueError("Invalid JSON integer key")
+    return number
+
+
 def _json_int(value, size, signed):
     if type(value) is not int:
         raise ValueError("Expected a JSON integer")

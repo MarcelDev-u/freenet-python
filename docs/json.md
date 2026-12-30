@@ -89,7 +89,11 @@ fixed arrays and guest declarations. JSON has these additional rules.
   a unit variant or a record with named fields for a struct variant.
   The variant name is the class name. A struct variant has one outer
   object key, such as `{"Changed":{"data":[0,255]}}`.
-- Use string or `Char` map keys. Bytes use an array of unsigned integers
+- Use string, `Char`, integer, Boolean or enum map keys. For example,
+  `JsonEncoder(dict[I16, U8])` reads `{"-1":7}` as `{-1: 7}`. Use
+  decimal integers without a plus sign or leading zeros. Use `"true"`
+  and `"false"` for Boolean keys. Use the member name for an enum key.
+- Bytes use an array of unsigned integers
   from 0 to 255. Tuples and lists use arrays.
 - JSON uses `null` for an absent option and for the unit value.
   The encoder rejects `Some(None)` because the decoder cannot recover
