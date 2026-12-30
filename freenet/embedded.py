@@ -115,7 +115,7 @@ def _compile(source: str, kind: str, *,
     if not isinstance(source, str) or len(source.encode()) > 65536:
         raise ValueError("Supply at most 65536 bytes of Python text")
     try:
-        tree = _batch_compile.parse(source, kind)
+        tree, marker = _batch_compile.parse(source, kind)
         tree = _imports.resolve(_rejection.imports(tree, kind), root)
     except (SyntaxError, RecursionError) as exc:
         raise ValueError("Invalid Python source") from exc
@@ -127,6 +127,8 @@ def _compile(source: str, kind: str, *,
             return {"lib.rs": host.encode()}
     hooks = _batch.signatures(tree, kind)
     result: dict[str, bytes] = {}
+    if marker:
+        result["update_validates"] = b""
     for fn in tree.body:
         if not isinstance(fn, ast.FunctionDef) or fn.name not in hooks:
             raise ValueError("Only hook definitions are allowed")
@@ -219,8 +221,9 @@ def _write(path: Path, kind: str, programs: dict[str, bytes]) -> None:
     batch = programs.get("update_batch")
     wrapper = _hooks.DELEGATE
     if kind == "contract":
-        wrapper = _hooks.contract(programs, update=_batch_compile.DISPATCH
-                                  if batch else "")
+        wrapper = _hooks.contract(
+            programs, update=_batch_compile.DISPATCH if batch else "",
+            marker="update_validates" in programs)
     glue = "".join(
         _entry(k, v, programs.get("guard:" + k, b"")) if programs[k]
         else _hooks.rust_hook(k)

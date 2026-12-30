@@ -19,6 +19,11 @@ ERR_INVALID_WASM = -23
 ERR_STORE_FAILED = -24
 
 
+def update_validates(hook):
+    """Tell the compiler that successful updates always yield valid states."""
+    return hook
+
+
 def pack(*values):
     """Prefix each byte string with a four-byte little-endian length."""
     chunks = []

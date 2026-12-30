@@ -6,7 +6,7 @@ import ast
 from copy import deepcopy
 from typing import NoReturn
 
-from . import _batch, _rejection
+from . import _batch, _hooks, _rejection
 
 
 DISPATCH = """
@@ -76,8 +76,9 @@ fn update_batch(
 """
 
 
-def parse(source: str, kind: str) -> ast.Module:
+def parse(source: str, kind: str) -> tuple[ast.Module, bool]:
     tree = ast.parse(source)
+    marker = _hooks.take_marker(tree, kind)
     if kind == "contract" and _batch.enabled(tree):
         reserved = _rejection.NAMES | {"requires"}
         for node in tree.body.copy():
@@ -86,7 +87,7 @@ def parse(source: str, kind: str) -> ast.Module:
                 if any(a.asname or a.name not in reserved for a in node.names):
                     raise ValueError("Use direct guest hook imports")
                 tree.body.remove(node)
-    return tree
+    return tree, marker
 
 
 def _fail(node: ast.AST, reason: str) -> NoReturn:
