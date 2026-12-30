@@ -12,9 +12,9 @@ ACCESSORS = {
     "contract_id": ("bytes", 0, "_input.contract.to_vec()"),
     "succeeded": ("bool", 0, "_input.success"),
     "request_id": ("int", 0, "_input.request_id"),
-    "event_processed": ("bool", 0,
-                        "matches!(_inbound, InboundDelegateMsg::"
-                        "ApplicationMessage(m) if m.processed)"),
+    "event_processed": ("bool", 0, "_input.processed"),
+    "sender_key": ("bytes", 0, "key_bytes(_input.sender)"),
+    "target_key": ("bytes", 0, "key_bytes(_input.target)"),
     "down_since_ms": ("int", 0, "_input.down_since"),
     "event_context": ("bytes", 0,
                       "_inbound.get_context().map(|v| v.as_ref().to_vec())"
@@ -27,7 +27,7 @@ ACCESSORS = {
 
 # Each statement appends one message to the output batch.
 ACTIONS = {
-    "reply": (1, "ApplicationMessage::new(({0}).to_vec()).processed(true)"),
+    "reply": (1, "ApplicationMessage::new(({0}).to_vec())"),
     "context_updated": (1, "context_updated({0})?"),
     "send_delegate": (2, "send_delegate({0}, {1})?"),
     "get_contract": (1, "GetContractRequest::new(contract_id({0})?)"),
@@ -45,6 +45,16 @@ ACTIONS = {
 
 PROMPTS = {"ask", "ask_json"}
 METHODS = set(ACTIONS) | {"update_contract", "update_related"} | PROMPTS
+
+
+MESSAGES = METHODS - PROMPTS - {"context_updated"}
+
+
+def emit(message: str, context: str, processed: str) -> str:
+    """Set metadata before conversion to the outbound enum."""
+    return (f"{{ let mut msg = {message}; "
+            f"msg.context = message_context({context})?; "
+            f"msg.processed = {processed}; output.push(msg.into()); }}")
 
 
 def update(related: bool, args: list[str]) -> str:
@@ -124,6 +134,9 @@ struct Event<'a> {
     kind: &'static [u8],
     data: &'a [u8],
     contract: &'a [u8],
+    sender: Option<&'a DelegateKey>,
+    target: Option<&'a DelegateKey>,
+    processed: bool,
     success: bool,
     request_id: i64,
     down_since: i64,
@@ -148,10 +161,14 @@ impl<'a> Event<'a> {
         match msg {
             In::ApplicationMessage(m) => {
                 e.kind = b"application";
+                e.processed = m.processed;
                 e.data = &m.payload;
             }
             In::DelegateMessage(m) => {
                 e.kind = b"delegate";
+                e.processed = m.processed;
+                e.sender = Some(&m.sender);
+                e.target = Some(&m.target);
                 e.data = &m.payload;
             }
             In::UserResponse(m) => {
@@ -215,26 +232,26 @@ fn put_contract(code: &[u8], params: &[u8], state: &[u8],
         states.into()))
 }
 
-fn send_delegate(key: &[u8], payload: &[u8]) -> Option<OutboundDelegateMsg> {
+fn key_bytes(key: Option<&DelegateKey>) -> Vec<u8> {
+    key.map(|k| [k.bytes(), k.code_hash().as_ref()].concat())
+        .unwrap_or_default()
+}
+
+fn send_delegate(key: &[u8], payload: &[u8]) -> Option<DelegateMessage> {
     let target = DelegateKey::new(key.get(..32)?.try_into().ok()?,
                                   CodeHash::try_from(key.get(32..)?).ok()?);
     // The host replaces this placeholder with the actual sender.
     let sender = DelegateKey::new([0; 32], CodeHash::new([0; 32]));
-    Some(OutboundDelegateMsg::SendDelegateMessage(
-        DelegateMessage::new(target, sender, payload.to_vec())))
+    Some(DelegateMessage::new(target, sender, payload.to_vec()))
 }
 
-fn reply(payload: &[u8], context: &[u8]) -> Option<ApplicationMessage> {
-    if context.len() >= DelegateContext::MAX_SIZE { return None; }
-    Some(ApplicationMessage::new(payload.to_vec())
-        .with_context(DelegateContext::new(context.to_vec()))
-        .processed(true))
+fn message_context(data: &[u8]) -> Option<DelegateContext> {
+    if data.len() >= DelegateContext::MAX_SIZE { return None; }
+    Some(DelegateContext::new(data.to_vec()))
 }
 
 fn context_updated(data: &[u8]) -> Option<OutboundDelegateMsg> {
-    if data.len() >= DelegateContext::MAX_SIZE { return None; }
-    Some(OutboundDelegateMsg::ContextUpdated(
-        DelegateContext::new(data.to_vec())))
+    message_context(data).map(OutboundDelegateMsg::ContextUpdated)
 }
 
 fn ask(id: i64, text: &[u8], choices: Vec<ClientResponse<'static>>)

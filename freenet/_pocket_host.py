@@ -90,13 +90,23 @@ _ACTIONS = """
         self.call(ident, b'ask', prompt, *choices)
     def ask_json(self, ident, prompt, *choices):
         self.call(ident, b'ask_json', prompt, *choices)
-    def put_contract(self, code, params, state, related=None):
+    def context_updated(self, data):
+        self.call(0, b'context_updated', data)
+    def _send(self, action, args, context=None, processed=False):
+        if context is None: context = b''
+        if type(processed) is not bool:
+            raise TypeError("Supply a Boolean processed flag")
+        self.call(int(processed), action, context, *args)
+    def reply(self, data, context=None, processed=True):
+        self._send(b'reply', (data,), context, processed)
+    def put_contract(self, code, params, state, related=None, **options):
         pairs = []
         if related is not None:
             for key, value in related.items():
                 pairs.append(key)
                 pairs.append(b'' if value is None else b'+' + value)
-        self.call(0, b'put_contract', code, params, state, *pairs)
+        args = [code, params, state] + pairs
+        self._send(b'put_contract', args, **options)
 """
 
 _RUN = r"""
@@ -172,7 +182,8 @@ _SPECIAL = """
     let items = choices.iter().map(|x| ClientResponse::new(x.to_vec()));
     output.push(ask_json(number, text, items.collect())?);
 }
-[b"put_contract", code, params, state, ref pairs @ ..] => {
+[b"context_updated", data] => output.push(context_updated(data)?),
+[b"put_contract", context, code, params, state, ref pairs @ ..] => {
     let mut related = Vec::new();
     for pair in pairs.chunks(2) {
         let value = match *pair.get(1)? {
@@ -182,7 +193,7 @@ _SPECIAL = """
         };
         related.push((contract_id(pair[0])?, value));
     }
-    output.push(put_contract(code, params, state, related)?.into());
+    PUT_MESSAGE
 }
 """
 
@@ -218,17 +229,13 @@ def _methods(callbacks: bool) -> tuple[str, str]:
         arms.append(f'[b"{name}"{args}] => {{ {body} }}')
     if callbacks:
         guest += _ACTIONS
-        arms.append(_SPECIAL)
-        for name in sorted(events.METHODS - events.PROMPTS - {"put_contract"}):
-            if name == "reply":
-                guest += ("    def reply(self, data, context=None):\n"
-                          "        if context is None: context = b''\n"
-                          "        self.call(0, b'reply', data, context)\n")
-                arms.append('[b"reply", data, context] => '
-                            'output.push(reply(data, context)?.into()),')
-                continue
-            guest += (f"    def {name}(self, *args):\n"
-                      f"        self.call(0, b'{name}', *args)\n")
+        put = events.emit("put_contract(code, params, state, related)?",
+                          "context", "number != 0")
+        arms.append(_SPECIAL.replace("PUT_MESSAGE", put))
+        for name in sorted(events.MESSAGES - {"put_contract"}):
+            if name != "reply":
+                guest += (f"    def {name}(self, *args, **options):\n"
+                          f"        self._send(b'{name}', args, **options)\n")
             if name in actions:
                 count, template = actions[name]
                 sizes: tuple[int, ...] = (count,)
@@ -240,8 +247,8 @@ def _methods(callbacks: bool) -> tuple[str, str]:
                 expr = (template.format(*names) if name in actions
                         else events.update(count == 3, names))
                 args = "".join(f", {c}" for c in names)
-                arms.append(f'[b"{name}"{args}] => '
-                            f'output.push({expr}.into()),')
+                body = events.emit(expr, "context", "number != 0")
+                arms.append(f'[b"{name}", context{args}] => {body}')
     return guest, "\n".join(arms)
 
 
