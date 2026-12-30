@@ -50,8 +50,12 @@ byte limit defaults to 64 MiB. Set `max_size` to change it. A valid
 incoming chunk discards incomplete streams that started at least 60
 seconds ago. Use `remove_stream(stream_id)` to discard one earlier.
 A `StreamError` carries a `kind` such as `duplicate_chunk` or
-`total_chunks_mismatch`. The socket decoder still treats expired
-streams as protocol errors.
+`total_chunks_mismatch`. Its `details` dictionary holds numeric fields.
+A duplicate reports `stream_id` and `index`. A changed count reports
+`stream_id`, `expected` and `actual`. A short or oversized payload
+reports `received` and `expected` byte counts. Errors without numeric
+fields have an empty dictionary. The socket decoder still treats
+expired streams as protocol errors.
 
 ## Feed a reader without a socket
 

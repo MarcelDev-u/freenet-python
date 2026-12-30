@@ -109,18 +109,21 @@ class WsStreamHandle:
         expected = self.total_bytes
         if expected > CHUNK_SIZE * MAX_CHUNKS:
             self.close()
-            raise StreamError("overflow", "Stream exceeds protocol maximum")
+            raise StreamError("overflow", "Stream exceeds protocol maximum",
+                              received=0, expected=CHUNK_SIZE * MAX_CHUNKS)
         result = bytearray()
         async with aclosing(stream):
             async for data in stream:
                 size = len(result) + len(data)
                 if size > expected + CHUNK_SIZE:
                     raise StreamError("overflow",
-                                      f"Received {size}, expected {expected}")
+                                      f"Received {size}, expected {expected}",
+                                      received=size, expected=expected)
                 result.extend(data)
         if len(result) < expected:
             raise StreamError("truncated",
-                              f"Received {len(result)}, expected {expected}")
+                              f"Received {len(result)}, expected {expected}",
+                              received=len(result), expected=expected)
         return bytes(result)
 
 

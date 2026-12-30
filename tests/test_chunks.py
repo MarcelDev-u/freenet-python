@@ -69,8 +69,11 @@ class ChunkTests(unittest.TestCase):
         for size in (0, 1, 64 << 20):
             wire.ensure_chunkable(size)
         for size in ((64 << 20) + 1, 1 << 60):
-            with self.assertRaises(wire.StreamError):
+            with self.assertRaises(wire.StreamError) as error:
                 wire.ensure_chunkable(size)
+            total = 257 if size == (64 << 20) + 1 else 2**32 - 1
+            self.assertEqual(error.exception.details,
+                             {"total": total, "max": 256})
         for invalid in (-1, 2**32, True):
             with self.assertRaises(ValueError):
                 next(wire.chunk_request(b"x", invalid))
@@ -78,6 +81,14 @@ class ChunkTests(unittest.TestCase):
     def test_errors(self):
         buf = wire.ReassemblyBuffer(2)
         buf.receive_chunk(1, 1, 2, b"z")
+        fields = {
+            "zero_total_chunks": {},
+            "total_chunks_too_large": {"total": 257, "max": 256},
+            "index_out_of_range": {"stream_id": 1, "index": 2, "total": 2},
+            "total_chunks_mismatch": {"stream_id": 1, "expected": 2,
+                                      "actual": 3},
+            "duplicate_chunk": {"stream_id": 1, "index": 1},
+        }
         for index, count, reason in [
                 (0, 0, "zero_total_chunks"),
                 (0, 257, "total_chunks_too_large"),
@@ -87,8 +98,11 @@ class ChunkTests(unittest.TestCase):
             with self.assertRaises(wire.StreamError) as error:
                 buf.receive_chunk(1, index, count, b"a")
             self.assertEqual(error.exception.kind, reason)
-        with self.assertRaises(wire.StreamError):
+            self.assertEqual(error.exception.details, fields[reason])
+        with self.assertRaises(wire.StreamError) as error:
             buf.receive_chunk(1, 0, 2, b"xx")
+        self.assertEqual(error.exception.details,
+                         {"received": 3, "expected": 2})
         self.assertEqual(buf.receive_chunk(1, 0, 2, b"a"), b"az")
 
     def test_expiry(self):
@@ -100,6 +114,7 @@ class ChunkTests(unittest.TestCase):
                 buf.receive_chunk(8, 0, 2, b"x")
             self.assertEqual(error.exception.kind,
                              "too_many_concurrent_streams")
+            self.assertEqual(error.exception.details, {"count": 8, "max": 8})
             self.assertTrue(buf.remove_stream(0))
             self.assertFalse(buf.remove_stream(0))
             clock.return_value = 30
