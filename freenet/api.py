@@ -6,7 +6,8 @@ import json
 from contextlib import aclosing
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any, AsyncGenerator, Callable, Generic, TypeVar, overload
+from typing import (Any, AsyncGenerator, Callable, Generic, Protocol, TypeVar,
+                    overload)
 
 from . import wire
 from .subscriptions import Subscriptions
@@ -14,6 +15,13 @@ from .delegates import Delegates
 
 T = TypeVar("T")
 Key = str | bytes
+
+
+class StateCodec(Protocol[T]):
+    """Accept a client codec or a contract record with the same methods."""
+
+    def encode(self, value: T, /) -> bytes: ...
+    def decode(self, data: bytes, /) -> T: ...
 
 
 @dataclass(frozen=True)
@@ -139,9 +147,10 @@ class Client(Delegates, Subscriptions):
     def contract(self, key: Key) -> Contract[bytes]: ...
 
     @overload
-    def contract(self, key: Key, codec: Codec[T]) -> Contract[T]: ...
+    def contract(self, key: Key, codec: StateCodec[T]) -> Contract[T]: ...
 
-    def contract(self, key: Key, codec: Codec[Any] = RAW) -> Contract[Any]:
+    def contract(self, key: Key,
+                 codec: StateCodec[Any] = RAW) -> Contract[Any]:
         """Bind a key and a codec without a network request."""
         return Contract(self, key, codec)
 
@@ -155,12 +164,12 @@ class Client(Delegates, Subscriptions):
     ) -> Contract[bytes]: ...
 
     @overload
-    async def deploy(self, code: bytes, state: T, *, codec: Codec[T],
+    async def deploy(self, code: bytes, state: T, *, codec: StateCodec[T],
                      parameters: bytes = b"",
                      related: wire.Related | None = None) -> Contract[T]: ...
 
     async def deploy(self, code: bytes, state: Any, *,
-                     codec: Codec[Any] = RAW,
+                     codec: StateCodec[Any] = RAW,
                      parameters: bytes = b"",
                      related: wire.Related | None = None) -> Contract[Any]:
         """Publish a contract and return its typed handle."""
@@ -180,7 +189,7 @@ _UNSET = _Unset()
 class Contract(Generic[T]):
     """Read and update one contract with a specified state codec."""
 
-    def __init__(self, client: Client, key: Key, codec: Codec[T]) -> None:
+    def __init__(self, client: Client, key: Key, codec: StateCodec[T]) -> None:
         self.client = client
         self.key = wire.decode_key(key)
         self.codec = codec
