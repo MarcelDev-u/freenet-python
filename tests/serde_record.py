@@ -8,6 +8,7 @@ from freenet import serde as s
 
 
 class Status(Enum):
+    __doc__ = "A status code."
     IDLE: int = 3
     READY = 91
 
