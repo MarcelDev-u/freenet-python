@@ -148,3 +148,11 @@ Cargo can reuse compiled dependencies. The final crate builds on each
 call. Use the bytes returned by `wasm.build` or `wasm.build_file`, or
 the file written by the CLI. A shared target directory can contain
 older modules. Keep each project's sources unchanged during a build.
+
+## Exchange versioned modules
+
+Use `wasm.pack_versioned(code)` for a contract or delegate that uses
+API 0.0.1. Use `code, version = wasm.load_versioned(path)` with a
+`pathlib.Path` or the file bytes. The SDK checks the version and the
+stored BLAKE3 hash. This check detects damaged data. It cannot verify
+the publisher or validate the instructions. Use raw code for deployment.
