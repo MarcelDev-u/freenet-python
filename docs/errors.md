@@ -35,8 +35,10 @@ when the node supplies them. The `UnknownClient` error has a `.client_id`.
 Unavailable fields are `None`.
 
 Do not log `.cause` or the original frame. These can contain private text.
-The exception message omits the cause. The decoder discards secret
-identifiers and their hashes.
+The exception message omits the cause. For `MissingSecret` and
+`ForbiddenSecretAccess`, read `DelegateError.secret_id` to identify
+the secret. For other delegate errors this property is `None`.
+The exception now retains the key and hash. Do not log the identifier.
 
 For direct access, pass a complete native `Result::Err` frame to
 `freenet.errors.decode_error(frame)`. The function returns an exception.
