@@ -17,6 +17,7 @@ class Script(Client):
     """Supply frames in a specified order and record each request."""
 
     def __init__(self, *responses):
+        super().__init__()
         self.responses = iter(responses)
         self.frames = []
         self.closed = False

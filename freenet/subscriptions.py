@@ -13,6 +13,27 @@ from . import wire
 from .transport import Transport, _receive, _send, deadline
 
 
+class _Pending:
+    """Bound notifications until the node confirms the subscription."""
+
+    def __init__(self, limit: int):
+        self.events: deque[wire.Response] = deque()
+        self.remaining = limit
+        self.count = 0
+
+    def add(self, event: wire.Response) -> None:
+        self.remaining -= len(event.data) + len(event.extra_delta or b"")
+        self.count += 1
+        if self.remaining < 0 or self.count > 64:
+            raise wire.ProtocolError("Too many early updates")
+        self.events.append(event)
+
+    def reset_base(self) -> None:
+        # The new base covers only the main contract. Keep both limits.
+        self.events = deque(item for item in self.events
+                            if item.related_to is not None)
+
+
 class Subscription:
     """Read notifications after the initial response. Use one reader."""
 
@@ -96,8 +117,7 @@ class Subscriptions(Transport):
         *, resume: bool = False,
     ) -> AsyncIterator[Subscription]:
         decoder = wire.Decoder(max_size=self._max_size)
-        pending: deque[wire.Response] = deque()
-        remaining = self._max_size
+        pending = _Pending(self._max_size)
         ws = None
         try:
             async with deadline(self._timeout):
@@ -110,20 +130,14 @@ class Subscriptions(Transport):
                     if event.key != key:
                         raise wire.ProtocolError("Unexpected subscription key")
                     if event.kind == "notification":
-                        remaining -= len(event.data) + len(event.extra_delta
-                                                           or b"")
-                        if remaining < 0 or len(pending) >= 64:
-                            raise wire.ProtocolError("Too many early updates")
-                        pending.append(event)
+                        pending.add(event)
                         continue
                     if not event._matches_kind(kind):
                         raise wire.ProtocolError("Unexpected reply")
                     if first is None:
                         first = event
                         if resume:
-                            # The new base covers only the main contract.
-                            pending = deque(item for item in pending
-                                            if item.related_to is not None)
+                            pending.reset_base()
                     if not confirm:
                         break
                     await _send(ws, wire.subscribe(key))
@@ -133,7 +147,7 @@ class Subscriptions(Transport):
             if ws is not None:
                 await self._discard(ws)
             raise
-        sub = Subscription(self, ws, decoder, first, pending)
+        sub = Subscription(self, ws, decoder, first, pending.events)
         try:
             yield sub
         finally:

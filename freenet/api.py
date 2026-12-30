@@ -14,7 +14,7 @@ from typing import (Any, AsyncGenerator, Callable, Generic, Literal, Protocol,
                     TypeVar, overload)
 
 from . import wire
-from .subscriptions import Subscriptions
+from .subscriptions import Subscriptions, _Pending
 from .transport import TransportError, deadline
 from .delegates import Delegates
 
@@ -228,11 +228,22 @@ class Client(Delegates, Subscriptions):
                             yield event
                 else:
                     async with aclosing(self.stream(frame)) as stream:
+                        pending = _Pending(self._max_size)
+                        async with deadline(self._timeout):
+                            async for response in stream:
+                                if response.kind != "notification":
+                                    _check(response, "subscribe", key)
+                                    break
+                                _check(response, "notification", key)
+                                pending.add(response)
+                            else:
+                                raise wire.ProtocolError("Missing subscribe")
+                        acknowledged = True
+                        yield response
+                        while pending.events:
+                            yield pending.events.popleft()
                         async for response in stream:
-                            kind = ("notification" if acknowledged
-                                    else "subscribe")
-                            _check(response, kind, key)
-                            acknowledged = True
+                            _check(response, "notification", key)
                             yield response
                 return
             except (TransportError, asyncio.TimeoutError):
