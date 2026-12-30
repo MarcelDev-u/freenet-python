@@ -194,3 +194,25 @@ spec = wasm.WrappedContract(code, b"example")
 saved = spec.to_raw()
 assert wasm.WrappedContract.from_raw(saved).key == spec.key
 ```
+
+## Load a delegate module
+
+Use `WrappedDelegate` to keep the code, parameters and key together.
+Use `from_raw` for a plain WASM file and `from_versioned` for a file
+with a Freenet header. Both methods accept bytes or a path.
+
+```python
+from pathlib import Path
+from freenet.wasm import WrappedDelegate
+
+module = WrappedDelegate.from_raw(Path("delegate.wasm"), b"settings")
+address = module.key.address
+packet = module.to_versioned()
+copy = WrappedDelegate.from_versioned(packet, module.parameters)
+assert copy.key == module.key
+```
+
+The versioned file contains the code and its hash. Save the parameters
+separately. Changing them gives the delegate a different instance ID.
+The Python loader rejects a hash mismatch. Rust 0.12.4 reads the stored
+hash and calculates the identity from the code.

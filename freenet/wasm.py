@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from . import manifest
+from .delegates import DelegateKey
 from .wire import ContractKey
 
 DelegateManifest = manifest.DelegateManifest
@@ -346,3 +347,39 @@ def load_versioned(data: bytes | Path) -> tuple[bytes, str]:
     if data[8:40] != code_hash(code):
         raise ValueError("Incorrect WASM code hash")
     return code, "0.0.1"
+
+
+@dataclass(frozen=True, slots=True)
+class WrappedDelegate:
+    """Bind a delegate module to the parameters that define its instance."""
+
+    code: bytes = field(repr=False)
+    parameters: bytes = field(default=b"", repr=False)
+    key: DelegateKey = field(init=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.code, bytes) or not isinstance(
+                self.parameters, bytes):
+            raise TypeError("Supply the module and parameters as bytes")
+        key = DelegateKey.from_code(self.code, self.parameters)
+        object.__setattr__(self, "key", key)
+
+    @classmethod
+    def from_raw(cls, data: bytes | Path,
+                 parameters: bytes = b"") -> "WrappedDelegate":
+        return cls(data.read_bytes() if isinstance(data, Path) else data,
+                   parameters)
+
+    @classmethod
+    def from_versioned(cls, data: bytes | Path,
+                       parameters: bytes = b"") -> "WrappedDelegate":
+        code, _ = load_versioned(data)
+        return cls(code, parameters)
+
+    def to_versioned(self) -> bytes:
+        """Write the module and its hash. Keep the parameters separate."""
+        return pack_versioned(self.code)
+
+    @property
+    def size(self) -> int:
+        return len(self.code) + len(self.parameters)
