@@ -21,6 +21,8 @@ def rust(stmt: ast.Raise) -> str:
             or not isinstance(call.args[0].value, str)):
         raise ValueError(f"Check the error arguments for {name}")
     message = call.args[0].value.encode()
+    if name == "InvalidUpdate" and not message:
+        return "ContractError::InvalidUpdate"
     # Numeric byte literals cannot inject Rust source into the wrapper.
     reason = f"String::from_utf8_lossy(&{list(message)}).into_owned()"
     if name == "InvalidUpdate":
@@ -50,3 +52,5 @@ def guards(fn: ast.FunctionDef):
             break
         yield stmt.test, rust(stmt.body[0])
         fn.body.pop(0)
+    if not fn.body:
+        raise ValueError(f"Add a return after the guards in {fn.name}")

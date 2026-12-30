@@ -21,6 +21,8 @@ def validate(state):
 
 
 def update(state, data, delta):
+    if data == b"e":
+        raise InvalidUpdate("")
     if data == b"x":
         raise InvalidUpdate("Insufficient balance")
     if data == b"y":
@@ -44,6 +46,9 @@ def get_delta(state, summary):
 class RejectionTests(unittest.TestCase):
     def test_bad_args(self):
         for compile_source in (static.translate, embedded._compile):
+            with self.assertRaisesRegex(ValueError, "return"):
+                compile_source(SOURCE.replace("    return data", ""),
+                               "contract")
             with self.assertRaises(ValueError):
                 compile_source(SOURCE.replace("InvalidDelta()",
                                               "InvalidDelta(1)"), "contract")
@@ -58,6 +63,7 @@ class RejectionTests(unittest.TestCase):
                 module = file.with_suffix(".wasm")
                 module.write_bytes(wasm.build_file(file, backend=backend))
                 for key, tag, msg in [(b"x", 2, "Insufficient balance"),
+                                      (b"e", 1, ""),
                                       (b"y", 4, ""), (b"d", 0, "format"),
                                       (b"z", 5, "żółć")]:
                     raw = batch([(None, None, key)])
