@@ -234,3 +234,6 @@ FlatBuffers reader treats every listed state as present. The session
 uses the same endpoint, authentication and limits. It sends the request
 once. An endpoint that accepts only FlatBuffers cannot handle this form.
 Use bytes for all states with `wire.put` and `put_and_subscribe`.
+
+After a reconnect, the snapshot restores the main state. It cannot
+recover related events that occurred during the gap.
