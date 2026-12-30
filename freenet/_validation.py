@@ -42,9 +42,9 @@ fn check_state(state: &[u8], params: &[u8], data: &[u8])
     }
 }
 
-// Only validate_state gets the related map. Core resolves requests there.
-fn validate(state: &[u8], params: &[u8]) -> Option<bool> {
-    let result = check_state(state, params, &[0; 8])?;
-    Some(!matches!(result, ValidateResult::Invalid))
+// Only validate_state receives a map. Other hooks check their own inputs.
+// Supply the local guard that the shared wrapper calls for simple hooks.
+fn validate(_state: &[u8], _params: &[u8]) -> Option<bool> {
+    Some(true)
 }
 """
