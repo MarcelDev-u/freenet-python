@@ -14,7 +14,7 @@ from .transport import State
 from .node import Node
 from .streaming import StreamHeader, _Full, _Inbox, _Reply
 from .transport import DEFAULT_URL, TransportError, _network, deadline
-from .wire import CHUNK_SIZE, CHUNK_THRESHOLD, MAX_CHUNKS, ProtocolError
+from .wire import CHUNK_THRESHOLD, ProtocolError, chunk_request
 
 T = TypeVar("T")
 
@@ -23,14 +23,7 @@ def _frames(data: bytes, stream_id: int) -> Iterator[bytes]:
     if len(data) <= CHUNK_THRESHOLD:
         yield data
         return
-    total = (len(data) + CHUNK_SIZE - 1) // CHUNK_SIZE
-    if total > MAX_CHUNKS:
-        raise ProtocolError("Native request exceeds the stream limit")
-    view = memoryview(data)
-    for index in range(total):
-        start = index * CHUNK_SIZE
-        part = view[start:start + CHUNK_SIZE]
-        yield pack("<IIIIQ", 6, stream_id, index, total, len(part)) + part
+    yield from chunk_request(data, stream_id, native=True)
 
 
 class NativeStream:

@@ -7,7 +7,7 @@ at 7c313830. Union tags start at one. Zero means no value.
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from secrets import randbits
-from struct import Struct
+from struct import Struct, pack, unpack_from
 from time import monotonic
 
 import base58
@@ -56,6 +56,7 @@ Related = Mapping[Key, bytes] | Mapping[bytes, bytes] | Mapping[str, bytes]
 CHUNK_SIZE = 256 * 1024
 CHUNK_THRESHOLD = 2 * CHUNK_SIZE
 MAX_CHUNKS = 256
+MAX_CONCURRENT_STREAMS = 8
 
 
 class ProtocolError(Exception):
@@ -280,26 +281,72 @@ def authenticate(token: str) -> bytes:
     return b.finish(4, b.table(b.CreateString(token)))
 
 
+class StreamError(ProtocolError):
+    """The stream cannot accept a chunk."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+def ensure_chunkable(size: int) -> None:
+    """Check a serialized message size before sending any bytes."""
+    if type(size) is not int or size < 0:
+        raise ValueError("Expected a nonnegative byte count")
+    if size > CHUNK_SIZE * MAX_CHUNKS:
+        raise StreamError("total_chunks_too_large",
+                          "Message exceeds the stream limit")
+
+
+def _number(value: int) -> None:
+    if type(value) is not int or not 0 <= value < 2**32:
+        raise ValueError("Expected an unsigned 32-bit integer")
+
+
+def _chunks(data: bytes, stream_id: int, native: bool,
+            response: bool) -> Iterator[bytes]:
+    _number(stream_id)
+    if not isinstance(data, bytes):
+        raise TypeError("Expected serialized bytes")
+    ensure_chunkable(len(data))
+    total = max(1, (len(data) + CHUNK_SIZE - 1) // CHUNK_SIZE)
+    view = memoryview(data)
+    for index in range(total):
+        start = index * CHUNK_SIZE
+        block = view[start:start + CHUNK_SIZE]
+        if native:
+            tag = pack("<II", 0, 4) if response else pack("<I", 6)
+            info = pack("<IIIQ", stream_id, index, total, len(block))
+            yield tag + info + block
+            continue
+        b = _Request(len(block) + 128)
+        offset = b.CreateByteVector(bytes(block))
+        b.StartObject(4)
+        b.PrependUint32Slot(0, stream_id, 0)
+        b.PrependUint32Slot(1, index, 0)
+        b.PrependUint32Slot(2, total, 0)
+        b.PrependUOffsetTRelativeSlot(3, offset, 0)
+        yield b.finish(6 if response else 5, b.EndObject())
+
+
+def chunk_request(data: bytes, stream_id: int, *,
+                  native: bool = False) -> Iterator[bytes]:
+    """Wrap serialized request bytes in one or more WebSocket frames."""
+    return _chunks(data, stream_id, native, False)
+
+
+def chunk_response(data: bytes, stream_id: int, *,
+                   native: bool = False) -> Iterator[bytes]:
+    """Wrap a serialized host reply. Native frames include the Ok tag."""
+    return _chunks(data, stream_id, native, True)
+
+
 def frames(payload: bytes) -> Iterator[bytes]:
     """Split a large request into stream chunks."""
     if len(payload) <= CHUNK_THRESHOLD:
         yield payload
-        return
-    total = (len(payload) + CHUNK_SIZE - 1) // CHUNK_SIZE
-    if total > MAX_CHUNKS:
-        raise ProtocolError("Request exceeds the stream limit")
-    stream = randbits(32)
-    for index in range(total):
-        start = index * CHUNK_SIZE
-        block = payload[start:start + CHUNK_SIZE]
-        b = _Request(len(block) + 128)
-        data = b.CreateByteVector(block)
-        b.StartObject(4)
-        b.PrependUint32Slot(0, stream, 0)
-        b.PrependUint32Slot(1, index, 0)
-        b.PrependUint32Slot(2, total, 0)
-        b.PrependUOffsetTRelativeSlot(3, data, 0)
-        yield b.finish(5, b.EndObject())
+    else:
+        yield from chunk_request(payload, randbits(32))
 
 
 _U16 = Struct("<H")
@@ -470,8 +517,8 @@ class _Stream:
     parts: dict[int, bytes]
 
 
-class Decoder:
-    """Use one decoder for each socket. Discard it on a protocol error."""
+class ReassemblyBuffer:
+    """Collect out-of-order chunks for up to 60 seconds per message."""
 
     def __init__(self, max_size: int = CHUNK_SIZE * MAX_CHUNKS):
         if max_size < 1:
@@ -480,36 +527,94 @@ class Decoder:
         self._streams: dict[int, _Stream] = {}
         self._pending = 0
 
+    def remove_stream(self, stream_id: int) -> bool:
+        """Discard a partial message and return whether it existed."""
+        _number(stream_id)
+        stream = self._streams.pop(stream_id, None)
+        if stream is None:
+            return False
+        self._pending -= sum(map(len, stream.parts.values()))
+        return True
+
+    def receive_frame(self, frame: bytes, *, native: bool = False,
+                      response: bool = False) -> bytes | None:
+        """Accept a frame produced by chunk_request or chunk_response."""
+        if native:
+            tag = pack("<II", 0, 4) if response else pack("<I", 6)
+            start = len(tag) + 20
+            if len(frame) < start or not frame.startswith(tag):
+                raise ProtocolError("Invalid native stream chunk")
+            key, index, total, size = unpack_from("<IIIQ", frame, len(tag))
+            if size != len(frame) - start:
+                raise ProtocolError("Incorrect native chunk size")
+            return self.receive_chunk(key, index, total, frame[start:])
+        tag_id, table = _envelope(frame)
+        if tag_id != (6 if response else 5):
+            raise ProtocolError("Expected a stream chunk")
+        return self.receive_chunk(table.scalar(0, _U32),
+                                  table.scalar(1, _U32),
+                                  table.scalar(2, _U32), table.vector(3))
+
+    def receive_chunk(self, stream_id: int, index: int, total: int,
+                      data: bytes) -> bytes | None:
+        """Return the payload once every index has arrived."""
+        return self._receive(stream_id, index, total, data, monotonic())
+
+    def _receive(self, stream_id: int, index: int, total: int,
+                 data: bytes, now: float) -> bytes | None:
+        for value in (stream_id, index, total):
+            _number(value)
+        if not isinstance(data, bytes):
+            raise TypeError("Expected chunk bytes")
+        if not total:
+            raise StreamError("zero_total_chunks", "Missing chunks")
+        if total > MAX_CHUNKS:
+            raise StreamError("total_chunks_too_large", "Too many chunks")
+        if index >= total:
+            raise StreamError("index_out_of_range", "Invalid chunk index")
+        for key, state in list(self._streams.items()):
+            if now - state.start >= 60:
+                self.remove_stream(key)
+        stream = self._streams.get(stream_id)
+        if stream is None:
+            if len(self._streams) >= MAX_CONCURRENT_STREAMS:
+                raise StreamError("too_many_concurrent_streams",
+                                  "Too many streams")
+            stream = _Stream(now, total, {})
+        if total != stream.total:
+            raise StreamError("total_chunks_mismatch", "Chunk count changed")
+        if index in stream.parts:
+            raise StreamError("duplicate_chunk", "Duplicate chunk")
+        if self._pending + len(data) > self.max_size:
+            raise StreamError("overflow", "Streams exceed the size limit")
+        self._streams[stream_id] = stream
+        self._pending += len(data)
+        stream.parts[index] = data
+        if len(stream.parts) < total:
+            return None
+        payload = b"".join(stream.parts[i] for i in range(total))
+        self.remove_stream(stream_id)
+        return payload
+
+
+class Decoder:
+    """Use one decoder for each socket. Discard it on a protocol error."""
+
+    def __init__(self, max_size: int = CHUNK_SIZE * MAX_CHUNKS):
+        self.max_size = max_size
+        self._buffer = ReassemblyBuffer(max_size)
+
     def feed(self, frame: bytes) -> Response | None:
         """Return None if the stream needs more chunks."""
         now = monotonic()
-        if any(now - s.start > 60 for s in self._streams.values()):
+        if any(now - s.start >= 60 for s in self._buffer._streams.values()):
             raise ProtocolError("Stream expired")
         if len(frame) > self.max_size:
             raise ProtocolError("Frame exceeds the size limit")
         kind, body = _envelope(frame)
         if kind != 6:
             return _response(kind, body)
-        stream_id = body.scalar(0, _U32)
-        index = body.scalar(1, _U32)
-        total = body.scalar(2, _U32)
-        if index >= total or total > MAX_CHUNKS:
-            raise ProtocolError("Invalid chunk index or count")
-        stream = self._streams.get(stream_id)
-        if stream is None:
-            if len(self._streams) >= 8:
-                raise ProtocolError("Too many streams")
-            stream = self._streams[stream_id] = _Stream(now, total, {})
-        if total != stream.total or index in stream.parts:
-            raise ProtocolError("Inconsistent or duplicate chunk")
-        data = body.vector(3)
-        if self._pending + len(data) > self.max_size:
-            raise ProtocolError("Streams exceed the size limit")
-        self._pending += len(data)
-        stream.parts[index] = data
-        if len(stream.parts) < total:
-            return None
-        del self._streams[stream_id]
-        payload = b"".join(stream.parts[i] for i in range(total))
-        self._pending -= len(payload)
-        return decode(payload)
+        payload = self._buffer._receive(
+            body.scalar(0, _U32), body.scalar(1, _U32),
+            body.scalar(2, _U32), body.vector(3), now)
+        return None if payload is None else decode(payload)
