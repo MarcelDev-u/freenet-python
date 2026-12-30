@@ -99,7 +99,7 @@ class Imports(unittest.TestCase):
         for compiler in (static.translate, embedded._compile):
             with self.subTest(compiler=compiler.__module__):
                 self.assertEqual(compiler(entry + expression, "delegate",
-                                           root=self.root),
+                                          root=self.root),
                                  compiler(inline, "delegate"))
 
     def test_guard_locals_and_defaults(self):
@@ -108,7 +108,7 @@ def at_most(n, limit=63):
     return n <= limit
 
 def keep(data, fallback=b"", limit=63):
-    size = len(data)
+    size: int = len(data)
     valid = at_most(size, limit)
     if not valid:
         return fallback
@@ -160,6 +160,16 @@ def keep(data, yes=True):
                         compiler("from helpers import keep\n"
                                  "def process(m): return " + call,
                                  "delegate", root=self.root)
+
+    def test_expansion_stays_bounded(self):
+        body = "def keep(x):\n    n0 = x[0]\n"
+        for i in range(50):
+            body += f"    n{i+1} = n{i} + n{i}\n"
+        for result in ('b""', 'bytes([n50])'):
+            (self.root / "helpers.py").write_text(
+                body + "    return " + result)
+            with self.assertRaisesRegex(ValueError, "eager"):
+                static.translate(APP, "delegate", root=self.root)
 
     def test_reject_unsafe_functions(self):
         for body in (
