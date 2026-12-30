@@ -37,6 +37,10 @@ async def check(url):
     async with NativeSession(url) as session:
         await session.send(bincode.put(code, state, os.urandom(8)))
         key = (await session.recv(decode=bincode.decode)).key
+        await session.send(bincode.get(key))
+        cancelled = await session.next_stream()
+        test.assertTrue(await anext(cancelled))
+        await cancelled.aclose()
         for fetch in (False, True):
             await session.send(bincode.get(key, fetch_contract=fetch))
             stream = await session.next_stream()
