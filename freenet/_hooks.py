@@ -37,10 +37,17 @@ SIGNATURES: dict[str, dict[str, tuple[str, ...]]] = {
 PREDICATES = {"validate", "validate_related"}
 
 
-def contract(hooks: Container[str], *, update: str = "") -> str:
+def contract(hooks: Container[str], *, update: str = "",
+             validation: str = "") -> str:
     """Supply defaults only for the hooks the author omitted."""
-    wrapper = CONTRACT + ("" if update else _APPLY) + _VALIDATE
+    wrapper = CONTRACT
+    if not validation:
+        wrapper += _DEPENDENCIES
+    wrapper += ("" if update else _APPLY) + _VALIDATE
+    wrapper += (validation or _VALIDATE_BODY) + _UPDATE_START
     wrapper += (update or _UPDATE) + _SUMMARY
+    if validation and update:
+        return wrapper
     if "related_keys" not in hooks:
         wrapper += """
 fn related_keys(_: &[u8], _: &[u8]) -> Option<Vec<u8>> {
@@ -60,6 +67,8 @@ fn update_related(
 ) -> Option<Vec<u8>> { None }
 """
     for name in ("related_keys", "validate_related"):
+        if validation and name == "validate_related":
+            continue
         flag = "true" if name in hooks else "false"
         wrapper += f"const HAS_{name.upper()}: bool = {flag};\n"
     return wrapper
@@ -69,7 +78,9 @@ CONTRACT = """use freenet_stdlib::prelude::*;
 
 struct PythonContract;
 
-fn dependencies(
+"""
+
+_DEPENDENCIES = """fn dependencies(
     state: &[u8], params: &[u8],
 ) -> Option<std::collections::BTreeSet<[u8; 32]>> {
     let ids = related_keys(state, params)?;
@@ -106,7 +117,9 @@ impl ContractInterface for PythonContract {
         related: RelatedContracts<'static>,
     ) -> Result<ValidateResult, ContractError> {
         let params = parameters.as_ref();
-        if validate(&state, params) != Some(true) {
+"""
+
+_VALIDATE_BODY = """        if validate(&state, params) != Some(true) {
             return Ok(ValidateResult::Invalid);
         }
         if !HAS_RELATED_KEYS && !HAS_VALIDATE_RELATED {
@@ -136,7 +149,9 @@ impl ContractInterface for PythonContract {
             let ids = missing.into_iter().map(ContractInstanceId::new);
             Ok(ValidateResult::RequestRelated(ids.collect()))
         }
-    }
+"""
+
+_UPDATE_START = """    }
 
     fn update_state(
         parameters: Parameters<'static>, state: State<'static>,

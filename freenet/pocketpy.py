@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from . import _batch, _freeze, _hooks
+from . import _batch, _freeze, _hooks, _validation
 
 
 _BRIDGE = """#include <time.h>
@@ -106,6 +106,8 @@ def _bridge(source: str, root: Path) -> str:
     tree = ast.parse(source)
     if _batch.enabled(tree):
         tree.body.extend(ast.parse(_batch.SHIM).body)
+    if _validation.enabled(tree):
+        tree.body.extend(ast.parse(_validation.SHIM).body)
     modules = _freeze.sources(tree, root)
     cases = []
     for name, (body, package) in sorted(modules.items()):
@@ -136,6 +138,8 @@ def _entry(fn: ast.FunctionDef, inputs: tuple[str, ...]) -> str:
     symbol = "process_message" if fn.name == "process" else fn.name
     target = "_sdk_batch" if fn.name == "update_batch" else fn.name
     predicate = fn.name in _hooks.PREDICATES
+    if fn.name == "validate" and len(actual) == 3:
+        symbol, target, predicate = "validate_inputs", "_sdk_validate", False
     result = "bool" if predicate else "Vec<u8>"
     extract = ("match n { 0 => Some(false), 1 => Some(true), _ => None }"
                if predicate else """
@@ -163,6 +167,9 @@ def translate(source: str, kind: str) -> str:
         raise ValueError("Supply at most 1 MiB of Python source")
     tree = ast.parse(source)
     signatures = _batch.signatures(tree, kind)
+    dynamic = kind == "contract" and _validation.enabled(tree)
+    if dynamic:
+        signatures = dict(signatures, validate=("state", "related"))
     found = {}
     for fn in tree.body:
         if isinstance(fn, ast.FunctionDef) and fn.name in signatures:
@@ -183,10 +190,18 @@ def translate(source: str, kind: str) -> str:
         raise ValueError("Missing hooks: " + ", ".join(sorted(missing)))
     batch = "update_batch" in found
     if kind == "contract":
-        wrapper = _hooks.contract(found, update=_batch.UPDATE if batch else "")
+        if dynamic and {"related_keys", "validate_related"} & found.keys():
+            raise ValueError("Use one related validation interface")
+        wrapper = _hooks.contract(
+            found, update=_batch.UPDATE if batch else "",
+            validation=_validation.BODY if dynamic else "")
+        if dynamic:
+            wrapper += _validation.HELPERS
     else:
         wrapper = _hooks.DELEGATE
     shim = f'r#"{_batch.SHIM}"#, ' if batch else ""
+    if dynamic:
+        shim += f'r#"{_validation.SHIM}"#, '
     runtime = _RUNTIME + (
         f'static SRC: &str = concat!(include_str!("../{kind}.py"), '
         f'{shim}"\\0");\n')
