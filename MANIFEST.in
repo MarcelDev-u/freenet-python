@@ -3,3 +3,5 @@ include tests/*.py
 include tests/*.json
 include tests/*.cjs
 include check.yml.example
+include RELEASE.md
+include tools/check_dist.py
