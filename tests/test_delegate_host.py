@@ -40,6 +40,9 @@ def process(message, params, ctx):
         return b"present"
     if message == b"state":
         return ctx.get_contract_state(params)
+    if message == b"prefix":
+        ctx.write(params)
+        return ctx.read_prefix(7)
     if message == b"context":
         ctx.write(params)
         n = ctx.len()
