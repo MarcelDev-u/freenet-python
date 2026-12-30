@@ -1,4 +1,4 @@
-"""Encode native client requests and decode complete freenet-stdlib replies."""
+"""Native bincode 1 frames for freenet-stdlib."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -11,6 +11,7 @@ from .delegates import (
 )
 from .errors import _read_error
 from .node import Diagnostics, _Reader
+from .requests import ClientRequest
 from .reports import (
     NeighborHostingInfo, NetworkDebug, NodeDiagnosticsResponse, Peer,
 )
@@ -272,3 +273,10 @@ def decode(frame: bytes) -> Response | QueryResponse:
     if reader.data:
         raise ProtocolError("Unexpected bytes after the reply")
     return response
+
+
+def decode_request(frame: bytes) -> ClientRequest:
+    """Read one native client request, including a stream chunk."""
+    from ._native_requests import decode_request as read
+
+    return read(frame)

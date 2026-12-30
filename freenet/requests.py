@@ -1,12 +1,17 @@
-"""Decode FlatBuffers client requests for a host, proxy or test."""
+"""Client request models and FlatBuffers decoding for hosts and proxies."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Literal
 
 from . import wire
 from .delegates import ApplicationMessage, DelegateKey, UserInputResponse
 from .wire import ProtocolError, _Table, _U32
+
+if TYPE_CHECKING:
+    from .delegate_abi import Inbound
+    from .node import Diagnostics
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,7 +19,7 @@ class Put:
     code: bytes
     parameters: bytes
     state: bytes
-    related: dict[bytes, bytes]
+    related: dict[bytes, bytes | None]
     subscribe: bool
     blocking_subscribe: bool
 
@@ -56,7 +61,7 @@ class Unsubscribe:
 class ApplicationMessages:
     key: DelegateKey
     parameters: bytes
-    inbound: tuple[ApplicationMessage | UserInputResponse, ...]
+    inbound: tuple[Inbound, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,10 +99,22 @@ class StreamChunk:
     data: bytes
 
 
+@dataclass(frozen=True, slots=True)
+class Close:
+    """Close the native connection without a disconnect cause."""
+
+
+@dataclass(frozen=True, slots=True)
+class NodeQuery:
+    kind: Literal["connected_peers", "subscription_info", "diagnostics",
+                  "neighbor_hosting"]
+    config: Diagnostics | None = None
+
+
 ContractRequest = Put | Update | Get | Subscribe | Unsubscribe
 DelegateRequest = ApplicationMessages | RegisterDelegate | UnregisterDelegate
 ClientRequest = (ContractRequest | DelegateRequest | Disconnect |
-                 Authenticate | StreamChunk)
+                 Authenticate | NodeQuery | Close | StreamChunk)
 
 
 def _fixed(table: _Table, slot: int, n: int = 32) -> bytes:
@@ -155,7 +172,7 @@ def _contract(wrapper: _Table) -> ContractRequest:
     if tag == 1:
         code, params = _container(value.table(0), False)
         budget = _Budget(value)
-        related = {}
+        related: dict[bytes, bytes | None] = {}
         for item in value.table(2).tables(0):
             address = item.table(0).instance()
             related[address] = budget.vector(item, 1)
