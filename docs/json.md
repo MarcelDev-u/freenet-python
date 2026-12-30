@@ -122,7 +122,9 @@ fixed arrays and guest declarations. JSON has these additional rules.
   the hash of its field. Keep that field constant while it is a key.
   An optional key must have a value.
 - Bytes use an array of unsigned integers
-  from 0 to 255. Tuples and lists use arrays.
+  from 0 to 255. Tuples and lists use arrays. The empty Python tuple
+  schema `tuple[()]` uses `[]`. Use `type(None)` and the value `None`
+  for Rust unit `()`, which uses `null`.
 - JSON uses `null` for an absent option and for the unit value.
   By default the encoder rejects `Some(None)` because the decoder cannot recover
   the distinction. Use Bincode to preserve both states.
