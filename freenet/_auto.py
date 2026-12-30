@@ -18,7 +18,6 @@ def translate(source: str, kind: str, path: Path) -> str | None:
     compile(tree, str(path), "exec", dont_inherit=True)
     signatures = _hooks.SIGNATURES[kind]
     found = set()
-    host = False
     for fn in tree.body:
         if isinstance(fn, (ast.Import, ast.ImportFrom, ast.Assign,
                            ast.AnnAssign, ast.ClassDef)):
@@ -38,7 +37,8 @@ def translate(source: str, kind: str, path: Path) -> str | None:
         args = fn.args
         count = len(args.args) + len(args.posonlyargs)
         if fn.name == "process" and count in (3, 4):
-            host = True
+            from . import _pocket_host
+            _pocket_host.validate(fn)
             continue
         size = len(signatures[fn.name])
         if (count not in (size, size + 1) or args.kwonlyargs or args.vararg
@@ -50,7 +50,4 @@ def translate(source: str, kind: str, path: Path) -> str | None:
     try:
         return static.translate(source, kind, root=path.parent)
     except ValueError:
-        # Only the static compiler supplies the delegate host and events.
-        if host:
-            raise
         return None
