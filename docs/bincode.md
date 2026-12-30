@@ -94,7 +94,7 @@ reject a generic union alias as a direct constructor argument.
 
 ## Share a schema with a contract or delegate
 
-Save the Python example above in `profile_data.py`. Import the same
+Save the first Python example with `Profile` in `profile_data.py`. Import the same
 codec on the client and in the guest. Build this delegate with
 `freenet-async build delegate.py --backend pocketpy`.
 
