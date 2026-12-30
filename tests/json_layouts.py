@@ -1,0 +1,52 @@
+"""Use the same positional records in the client and the guest."""
+
+from dataclasses import dataclass
+from typing import Annotated
+
+from freenet import BincodeEncoder, JsonEncoder
+from freenet.serde import I16, U8, Variants, positional
+
+
+class Change:
+    pass
+
+
+@dataclass
+class Stop(Change):
+    pass
+
+
+@positional
+@dataclass
+class Count(Change):
+    value: I16
+
+
+@positional
+@dataclass
+class Swap(Change):
+    left: U8
+    right: U8
+
+
+@dataclass
+class SetValue(Change):
+    value: I16
+
+
+@positional
+@dataclass
+class Unit:
+    pass
+
+
+@dataclass
+class Record:
+    unit: Unit
+    amount: Count
+    pair: Swap
+    events: list[Annotated[Change, Variants(Stop, Count, Swap, SetValue)]]
+
+
+JSON = JsonEncoder(Record)
+BINARY = BincodeEncoder(Record)
