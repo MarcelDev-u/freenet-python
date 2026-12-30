@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 from struct import pack
 
-from . import _delegate_host, _hooks, wasm
+from . import _delegate_host, _hooks, _imports, wasm
 
 
 _HOOKS = _hooks.SIGNATURES
@@ -107,13 +107,14 @@ def _annotation(node: ast.expr | None, expected: type) -> None:
             raise ValueError(f"Expected a {expected.__name__} annotation")
 
 
-def _compile(source: str, kind: str) -> dict[str, bytes]:
+def _compile(source: str, kind: str, *,
+             root: Path = Path(".")) -> dict[str, bytes]:
     if kind not in _HOOKS:
         raise ValueError("Select contract or delegate")
     if not isinstance(source, str) or len(source.encode()) > 65536:
         raise ValueError("Supply at most 65536 bytes of Python text")
     try:
-        tree = ast.parse(source)
+        tree = _imports.resolve(ast.parse(source), root)
     except (SyntaxError, RecursionError) as exc:
         raise ValueError("Invalid Python source") from exc
     if sum(1 for _ in ast.walk(tree)) > 512:
@@ -216,7 +217,7 @@ def create(directory: str | Path, source: str, kind: str = "contract") -> Path:
     return path
 
 
-def prepare(directory: str | Path) -> None:
+def prepare(directory: str | Path, *, root: Path | None = None):
     """Compile the Python file again before a build."""
     path = Path(directory)
     kinds = [k for k in _HOOKS if (path / f"{k}.py").is_file()]
@@ -224,7 +225,7 @@ def prepare(directory: str | Path) -> None:
         raise ValueError("Supply either contract.py or delegate.py")
     kind = kinds[0]
     source = (path / f"{kind}.py").read_text(encoding="utf-8")
-    _write(path, kind, _compile(source, kind))
+    _write(path, kind, _compile(source, kind, root=root or path))
 
 
 _VM = r'''

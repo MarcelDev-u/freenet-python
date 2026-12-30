@@ -14,6 +14,7 @@ It also supports the native bincode 1 client protocol of freenet-stdlib
 
 | Task | Guide |
 | --- | --- |
+| Compile a Python file with a dependency | `docs/imports.md` |
 | Use a browser with Pyodide | `docs/browser.md` |
 | Compose typed contracts | `docs/models.md` |
 | Use secrets, context and child delegates | `docs/delegate-host.md` |

@@ -2,8 +2,10 @@
 
 from importlib import import_module
 import json
+import os
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 from typing import Literal
 
 
@@ -186,6 +188,34 @@ def build(directory: str | Path, *, locked: bool = False,
     if marker.exists():
         name = marker.read_text(encoding="utf-8").strip()
         _backend(name).prepare(path)
+    return _cargo(path, options, locked)
+
+
+def build_file(source: str | Path, *, backend: Backend = "static",
+               kind: str = "contract", profile: Profile = "release") -> bytes:
+    """Build a Python file without a persistent Cargo project."""
+    compiler = _backend(backend)
+    options = _profile_args(profile)
+    file = Path(source).resolve()
+    if file.suffix != ".py":
+        raise ValueError("Supply a Python source file with a .py suffix")
+    text = file.read_text(encoding="utf-8")
+    with TemporaryDirectory() as tmp:
+        path = create(Path(tmp) / "project", kind)
+        (path / f"{kind}.py").write_text(text, encoding="utf-8")
+        try:
+            compiler.prepare(path, root=file.parent)
+        except (ValueError, SyntaxError) as exc:
+            raise ValueError(f"{file} ({backend}): {exc}") from exc
+        target = os.environ.get("CARGO_TARGET_DIR")
+        if not target:
+            base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+            target = str(Path(base) / "freenet-async" / "target")
+        options.extend(["--target-dir", str(Path(target).resolve())])
+        return _cargo(path, options, False)
+
+
+def _cargo(directory: Path, options: list[str], locked: bool) -> bytes:
     args = ["cargo", "build", *options, "--lib", "--target",
             "wasm32-unknown-unknown",
             "--message-format=json-render-diagnostics"]
