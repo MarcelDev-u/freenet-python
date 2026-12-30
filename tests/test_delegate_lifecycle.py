@@ -39,6 +39,19 @@ if (process.argv[2]) {
     hooks.freenet_delegate_secrets.__frnt__delegate__get_secret_len =
         () => length;
 }
+if (process.argv[3]) {
+    const status = Number(process.argv[3]);
+    hooks.freenet_delegate_management.__frnt__delegate__create_delegate =
+        (...args) => {
+            if (status === 0) {
+                const mem = Buffer.from(api.memory.buffer);
+                const key = Number(args[6]), hash = Number(args[7]);
+                mem.fill(1, key, key + 32);
+                mem.fill(2, hash, hash + 32);
+            }
+            return status;
+        };
+}
 const {exports: api} = new WebAssembly.Instance(code, hooks);
 function input(data) {
     const ref = api.__frnt__initiate_buffer(Math.max(1, data.length));

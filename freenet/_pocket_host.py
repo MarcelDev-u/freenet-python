@@ -28,6 +28,12 @@ int fp_arg(py_Ref argv, int i, const unsigned char **out) {
 }
 void fp_int(int64_t n) { py_newint(py_retval(),n); }
 void fp_bool(int b) { py_newbool(py_retval(),b); }
+void fp_creation(int64_t status, const unsigned char *ptr, int n) {
+    py_newtuple(py_retval(), 2);
+    py_newint(py_tuple_getitem(py_retval(), 0), status);
+    unsigned char *data = py_newbytes(py_tuple_getitem(py_retval(), 1), n);
+    if (n) memcpy(data, ptr, n);
+}
 void fp_result(const unsigned char *ptr, int n) {
     unsigned char *data = py_newbytes(py_retval(),n);
     if (n) memcpy(data,ptr,n);
@@ -124,6 +130,7 @@ extern "C" {
     fn fp_arg(argv: *mut u8, i: i32, out: *mut *const u8) -> i32;
     fn fp_int(n: i64);
     fn fp_bool(b: i32);
+    fn fp_creation(status: i64, ptr: *const u8, size: usize);
     fn fp_result(ptr: *const u8, size: usize);
 }
 
@@ -180,7 +187,9 @@ def _methods(callbacks: bool) -> tuple[str, str]:
         calls.update(events.ACCESSORS)
     guest = _GUEST.replace("EVENT", ", event" if callbacks else "")
     arms = []
-    results = {"bytes": "fp_result(value.as_ptr(), value.len())",
+    results = {"creation": "fp_creation(value.0, value.1.as_ptr(), "
+                           "value.1.len())",
+               "bytes": "fp_result(value.as_ptr(), value.len())",
                "int": "fp_int(value)", "bool": "fp_bool(value as i32)"}
     for name, (kind, count, template) in calls.items():
         if name == "random_bytes":

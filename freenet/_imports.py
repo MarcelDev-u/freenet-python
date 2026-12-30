@@ -216,6 +216,16 @@ class _Calls(ast.NodeTransformer):
 
     def visit_Name(self, node):
         if not self.stack:
+            symbol = self.symbols.get(node.id)
+            if isinstance(symbol, tuple) and symbol[0] == "freenet.guest":
+                from . import guest
+                name = symbol[1]
+                if name and (name == "SUCCESS" or name.startswith("ERR_")):
+                    value = getattr(guest, name, None)
+                    if type(value) is int:
+                        self.used.add(node.id)
+                        expr = ast.parse(str(value), mode="eval").body
+                        return ast.copy_location(expr, node)
             return node
         if node.id in self.parameters:
             return self.parameters[node.id]
