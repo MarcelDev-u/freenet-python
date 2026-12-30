@@ -105,3 +105,20 @@ points check local rules with an empty map. Use `requires` in `merge`
 if the update itself needs related data. See the [complete
 example](../tests/test_validation.py) and [node
 test](../tests/live_validation.py).
+
+## Check components with mypy
+
+The client stubs check the state, summary, delta and parameter types.
+Use `Context[P]` for parameters of type `P`. Use `Change[T, D]` for
+a local update with state type `T` and delta type `D`. Check
+`change.related_to` before using a change. Related values can use
+different codecs. Record keys and related IDs are dynamic, so mypy
+cannot check each value in `ctx.record` or `ctx.related`.
+
+The generic types exist only in the stubs. In client code use deferred
+annotations. In a shared PocketPy module use quoted annotations and omit
+future imports. See [the client checks](../tests/type_records.py).
+
+```sh
+mypy tests/type_records.py --warn-unused-ignores --ignore-missing-imports
+```
