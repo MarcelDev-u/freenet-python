@@ -16,6 +16,7 @@ _CREATE = ("ctx.create_delegate({0}, {1}, ({2}).try_into().ok()?, "
 _CALLS = {
     "log": ("bool", 1, "{{ freenet_stdlib::log::info("
             "std::str::from_utf8({0}).ok()?); true }}"),
+    "now_ns": ("int", 0, "freenet_stdlib::time::now().timestamp_nanos_opt()?"),
     "now_ms": ("int", 0, "freenet_stdlib::time::now().timestamp_millis()"),
     "random_bytes": ("bytes", 1, "freenet_stdlib::rand::rand_bytes("
                      "u16::try_from({0}).ok()? as u32)"),

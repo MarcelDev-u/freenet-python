@@ -12,7 +12,8 @@ def process(message, params, ctx):
     if message == b"utility":
         ctx.log(b"test delegate")
         now = ctx.now_ms()
-        if now > 0:
+        nanos = ctx.now_ns()
+        if now > 0 and nanos > 1000000000000000000:
             return ctx.random_bytes(16)
         return b""
     if message == b"caller":
