@@ -21,11 +21,13 @@ fn main() {
     let data = code.to_bytes_versioned(APIVersion::Version0_0_1).unwrap();
     let params = Parameters::from(vec![255,0]);
     let module = DelegateContainer::try_from((data.clone(), &params)).unwrap();
-    let contract = ContractCode::load_versioned_from_bytes(data.clone()).unwrap();
+    let contract =
+        ContractCode::load_versioned_from_bytes(data.clone()).unwrap();
     assert_eq!(contract.0.to_bytes_versioned(contract.1).unwrap(), data);
     println!("{}", serde_json::json!([
         data, module.key().encode(), module.code_hash().encode(),
-        bincode::serialize(&module).unwrap(), bincode::serialize(&params).unwrap()
+        bincode::serialize(&module).unwrap(),
+        bincode::serialize(&params).unwrap()
     ]));
 }
 """
