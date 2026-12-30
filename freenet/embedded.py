@@ -142,6 +142,11 @@ def _compile(source: str, kind: str) -> dict[str, bytes]:
             names[arg.arg] = kind_type
         result_type = bool if fn.name in _hooks.PREDICATES else bytes
         _annotation(fn.returns, result_type)
+        if _hooks.rust_stub(fn):
+            # Bytecode always starts with the version. An empty value
+            # selects the Rust module without a bytecode file.
+            result[fn.name] = b""
+            continue
         if (len(fn.body) != 1 or not isinstance(fn.body[0], ast.Return)
                 or fn.body[0].value is None):
             raise ValueError(f"Use one return expression in {fn.name}")
@@ -179,9 +184,11 @@ def _write(path: Path, kind: str, programs: dict[str, bytes]) -> None:
     wrapper = _hooks.DELEGATE
     if kind == "contract":
         wrapper = _hooks.contract(programs)
-    glue = "".join(_entry(k, v) for k, v in _HOOKS[kind].items()
-                   if k in programs)
-    files = {f"{k}.bin": code for k, code in programs.items()}
+    glue = "".join(
+        _entry(k, v) if programs[k] else _hooks.rust_hook(k)
+        for k, v in _HOOKS[kind].items() if k in programs
+    )
+    files = {f"{k}.bin": code for k, code in programs.items() if code}
     files["lib.rs"] = (wrapper + _VM + glue).encode()
     for name, data in files.items():
         dest = path / "src" / name

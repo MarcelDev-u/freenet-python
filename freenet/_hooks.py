@@ -1,6 +1,22 @@
 """Rust entry points for the Python authoring backends."""
 
+import ast
 from collections.abc import Container
+
+
+def rust_stub(fn: ast.FunctionDef) -> bool:
+    """A single ellipsis selects a Rust implementation for this hook."""
+    stmt = fn.body[0]
+    return (len(fn.body) == 1 and isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Constant)
+            and stmt.value.value is Ellipsis)
+
+
+def rust_hook(name: str) -> str:
+    """Keep the caller's Rust code outside the generated library."""
+    entry = "process_message" if name == "process" else name
+    return (f'#[path = "{name}.rs"] mod native_{name};\n'
+            f'use native_{name}::{name} as {entry};\n')
 
 
 REQUIRED: dict[str, tuple[str, ...]] = {
