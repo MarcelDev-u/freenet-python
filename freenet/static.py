@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 from typing import NoReturn
 
-from . import _hooks, wasm
+from . import _delegate_host, _hooks, wasm
 
 
 _SIGNATURES = {
@@ -194,6 +194,10 @@ def translate(source: str, kind: str = "contract") -> str:
     tree = ast.parse(source)
     if sum(1 for _ in ast.walk(tree)) > 1024:
         raise ValueError("Source exceeds 1024 syntax nodes")
+    if kind == "delegate":
+        host = _delegate_host.translate(tree, interpreted=False)
+        if host is not None:
+            return host
     required = set(_SIGNATURES) - {"process"}
     wrapper = _hooks.CONTRACT
     if kind == "delegate":

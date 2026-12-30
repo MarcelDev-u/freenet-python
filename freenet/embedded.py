@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 from struct import pack
 
-from . import _hooks, wasm
+from . import _delegate_host, _hooks, wasm
 
 
 _HOOKS: dict[str, dict[str, tuple[str, ...]]] = {
@@ -126,6 +126,10 @@ def _compile(source: str, kind: str) -> dict[str, bytes]:
         raise ValueError("Invalid Python source") from exc
     if sum(1 for _ in ast.walk(tree)) > 512:
         raise ValueError("The program exceeds 512 syntax nodes")
+    if kind == "delegate":
+        host = _delegate_host.translate(tree, interpreted=True)
+        if host is not None:
+            return {"lib.rs": host.encode()}
     hooks = _HOOKS[kind]
     result: dict[str, bytes] = {}
     for fn in tree.body:
@@ -182,6 +186,11 @@ fn {entry}({', '.join(signature)}) -> Option<{out}> {{
 
 
 def _write(path: Path, kind: str, programs: dict[str, bytes]) -> None:
+    if "lib.rs" in programs:
+        target = path / "src/lib.rs"
+        if not target.exists() or target.read_bytes() != programs["lib.rs"]:
+            target.write_bytes(programs["lib.rs"])
+        return
     wrapper = _hooks.CONTRACT if kind == "contract" else _hooks.DELEGATE
     glue = "".join(_entry(k, v) for k, v in _HOOKS[kind].items())
     files = {f"{k}.bin": code for k, code in programs.items()}

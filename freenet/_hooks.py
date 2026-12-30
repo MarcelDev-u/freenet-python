@@ -72,20 +72,24 @@ impl ContractInterface for PythonContract {
 }
 """
 
-DELEGATE = """use freenet_stdlib::prelude::*;
+
+def delegate(host: bool) -> str:
+    """Pass the context only to delegates that request it."""
+    extra = ", _ctx, _origin" if host else ""
+    return """use freenet_stdlib::prelude::*;
 
 struct PythonDelegate;
 
 #[delegate]
 impl DelegateInterface for PythonDelegate {
     fn process(
-        _: &mut DelegateCtx, parameters: Parameters<'static>,
-        _: Option<MessageOrigin>, message: InboundDelegateMsg,
+        _ctx: &mut DelegateCtx, parameters: Parameters<'static>,
+        _origin: Option<MessageOrigin>, message: InboundDelegateMsg,
     ) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
         match message {
             InboundDelegateMsg::ApplicationMessage(mut msg) => {
                 msg.payload =
-                    process_message(&msg.payload, parameters.as_ref())
+                    process_message(&msg.payload, parameters.as_ref()%s)
                     .ok_or_else(|| {
                         DelegateError::Other("Invalid input".into())
                     })?;
@@ -95,4 +99,7 @@ impl DelegateInterface for PythonDelegate {
         }
     }
 }
-"""
+""" % extra
+
+
+DELEGATE = delegate(False)
