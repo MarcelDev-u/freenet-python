@@ -240,3 +240,23 @@ For a network-mode test, set `FREENET_TEST_URL` to the WebSocket URL
 of a disposable node in an isolated loopback network. Run
 `python -m tests.live_delegate_events`. This test publishes contracts,
 updates their state and registers and removes test delegates.
+
+## Read secret keys
+
+Use the helpers in `freenet.guest` in PocketPy or on the client.
+The key order and empty keys stay intact. Like the Rust decoder, the
+decoder ignores a partial last key or length. Static and embedded
+delegates can forward the encoded bytes to the client.
+
+```python
+from freenet.guest import decode_secret_key_list, encode_secret_key_list
+
+
+def process(prefix, params, ctx):
+    keys = decode_secret_key_list(ctx.list_secrets(prefix))
+    selected = []
+    for key in keys:
+        if key != params:
+            selected.append(key)
+    return encode_secret_key_list(selected)
+```

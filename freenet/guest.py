@@ -26,23 +26,41 @@ def pack(*values):
 
 def unpack(data, count=None):
     """Read each field and optionally check the component count."""
+    return tuple(_fields(data, count, False))
+
+
+def encode_secret_key_list(keys):
+    """Write each binary key with its four-byte length."""
+    return pack(*keys)
+
+
+def decode_secret_key_list(data):
+    """Return all complete keys. Ignore a truncated final record."""
+    return _fields(data, None, True)
+
+
+def _fields(data, count, allow_partial):
     if not isinstance(data, bytes):
         raise TypeError("Supply the packed bytes")
     parts = []
     i = 0
     while i < len(data):
         if i + 4 > len(data) or len(parts) == count:
+            if allow_partial:
+                break
             raise ValueError("Unexpected component data")
         size = (data[i] + (data[i + 1] << 8) + (data[i + 2] << 16)
                 + (data[i + 3] << 24))
         i += 4
         if size > len(data) - i:
+            if allow_partial:
+                break
             raise ValueError("Incomplete component data")
         parts.append(data[i:i + size])
         i += size
     if count is not None and len(parts) != count:
         raise ValueError("Missing component data")
-    return tuple(parts)
+    return parts
 
 
 class _Composite:
