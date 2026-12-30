@@ -262,3 +262,41 @@ PocketPy accepts a computed string. Static and embedded delegates accept
 a string literal or an expression that returns UTF-8 bytes. Invalid UTF-8
 and unexpected exceptions produce the generic error. Rejection discards
 pending replies. It cannot undo host calls that already finished.
+
+## Handle delegate creation errors
+
+Use `status, key = ctx.try_create_delegate(code, params, cipher, nonce)`
+on any Python backend. On success, the status is zero and the key
+contains the 32-byte instance ID and 32-byte code hash. On failure,
+the status is the signed host code and the key is empty. Check the
+status before using the key.
+
+This example takes trusted child WASM from registration parameters.
+Restrict who can call the delegate before you enable child creation.
+
+```python
+from freenet.guest import SUCCESS, ERR_DEPTH_EXCEEDED
+
+
+def process(message, code, ctx):
+    cipher = ctx.random_bytes(32)
+    nonce = ctx.random_bytes(24)
+    status, key = ctx.try_create_delegate(code, b"", cipher, nonce)
+    if status == SUCCESS:
+        return key
+    if status == ERR_DEPTH_EXCEEDED:
+        return b"depth exceeded"
+    return b"creation failed"
+```
+
+| Constant in `freenet.guest` | Host value |
+| --- | ---: |
+| `ERR_DEPTH_EXCEEDED` | -20 |
+| `ERR_CREATIONS_EXCEEDED` | -21 |
+| `ERR_INVALID_WASM` | -23 |
+| `ERR_STORE_FAILED` | -24 |
+
+Other codes pass through unchanged. Supply a 32-byte cipher and a
+24-byte nonce. Invalid lengths fail before the host call. The original
+`ctx.create_delegate` still returns the key on success. A host failure
+now includes the signed code in the delegate error.
