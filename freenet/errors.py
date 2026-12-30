@@ -1,6 +1,11 @@
 """Read the bincode 1 ClientError variants in freenet-stdlib 0.12.4."""
 
+from typing import TYPE_CHECKING
+
 from .wire import NodeError, ProtocolError
+
+if TYPE_CHECKING:
+    from .delegates import SecretsId
 
 
 _KINDS = (
@@ -51,6 +56,15 @@ class ContractError(RequestError):
 class DelegateError(RequestError):
     """A delegate operation failed."""
 
+    # Keep the identifier out of the exception dictionary and logs.
+    __slots__ = ("_secret_id",)
+    _secret_id: "SecretsId"
+
+    @property
+    def secret_id(self) -> "SecretsId | None":
+        """Return the identifier for a missing or forbidden secret."""
+        return getattr(self, "_secret_id", None)
+
 
 def _tag(reader, names):
     tag = reader.u32()
@@ -76,12 +90,14 @@ def _delegate(reader) -> DelegateError:
         digest = bytes(reader.take(32))
     if tag == 1:
         cause = reader.text()
+    error = DelegateError(8, cause, operation=_DELEGATES[tag], key=key,
+                          code_hash=digest)
     if tag in (3, 4):
-        # Skip the secret identifier and its hash. Do not copy either.
-        reader.take(reader.u64())
-        reader.take(32)
-    return DelegateError(8, cause, operation=_DELEGATES[tag], key=key,
-                         code_hash=digest)
+        from .delegates import SecretsId
+        name = reader.take(reader.u64())
+        digest = bytes(reader.take(32))
+        error._secret_id = SecretsId(bytes(name), digest)
+    return error
 
 
 def _request(reader) -> RequestError:
