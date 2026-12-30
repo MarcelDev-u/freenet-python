@@ -16,8 +16,8 @@ PARAMS = b"\xff\0"
 RUST = """
 use freenet_stdlib::prelude::*;
 fn main() {
-    let code = DelegateCode::load_raw(&std::env::args().nth(1).unwrap()
-        .as_str().as_ref()).unwrap();
+    let path = std::env::args().nth(1).unwrap();
+    let code = DelegateCode::load_raw(std::path::Path::new(&path)).unwrap();
     let data = code.to_bytes_versioned(APIVersion::Version0_0_1).unwrap();
     let params = Parameters::from(vec![255,0]);
     let module = DelegateContainer::try_from((data.clone(), &params)).unwrap();
