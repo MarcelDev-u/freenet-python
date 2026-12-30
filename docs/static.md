@@ -60,6 +60,9 @@ Register with `agent = await client.register_delegate(code, b"echo:")`.
 The first reply in `await agent.send(b"hello")` has the payload
 `b"echo:hello"`. This wrapper processes application messages only.
 
+Use a third argument for [delegate host calls](delegate-host.md).
+This form also supports early returns.
+
 ## Edit and rebuild
 
 Edit `contract.py` or `delegate.py`. Keep the `.freenet-backend` file.

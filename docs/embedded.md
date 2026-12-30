@@ -61,8 +61,9 @@ code = wasm.build(project)
 
 Register with `await client.register_delegate(code, b"echo:")`. Each
 application message produces one processed reply with that prefix.
-Other message types produce no reply. This wrapper does not expose
-secrets, the message origin, or the delegate context to Python.
+Other message types produce no reply. Add a third argument to access
+[delegate host calls](delegate-host.md), including secrets, the caller
+and the delegate context.
 
 ## Edit and build
 
@@ -72,6 +73,9 @@ Rust entry points in `src/lib.rs`. A direct Cargo build skips this step.
 If you use Cargo directly, call `embedded.prepare(project)` first.
 
 ## Supported syntax
+
+The following rules apply to ordinary expressions. A three-argument
+delegate can also use local assignments, host calls and early returns.
 
 Use the hook signatures above. Each hook can take a final positional
 argument for parameter bytes. Argument names can differ. The return
