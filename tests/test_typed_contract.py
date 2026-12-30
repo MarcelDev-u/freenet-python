@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from freenet import wasm
-from freenet.guest import Update
+from freenet.guest import Deser, Update
 from freenet.typed import RelatedStates
 from tests.test_batch import batch, runner
 from tests.test_serde import CRATE
@@ -103,7 +103,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(pending.requests, ((KEY, False),))
         self.assertEqual(apply(b"2", self.updates, b"\x05"), b"39")
         self.assertEqual(apply(b"2", self.updates[-1:], b"\x05"), b"2")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(Deser):
             apply(b"2", [Update(delta=b""), self.updates[-1]], b"\x05")
 
     @unittest.skipUnless(os.getenv("FREENET_TEST_RUST"), "needs Rust")
@@ -146,3 +146,14 @@ class AdapterTests(unittest.TestCase):
                              pack("<IQ", 0, 2) + summary)
             self.assertEqual(call("get_state_delta", 4, b"39", summary),
                              pack("<IQB", 0, 1, 32))
+
+            for name, kind, args in [
+                ("validate_state", 0, (b"!", bytes(8))),
+                ("update_state", 2, (b"2", batch([(None, None, b"")]))),
+                ("summarize_state", 3, (b"!",)),
+                ("get_state_delta", 4, (b"2", b"")),
+            ]:
+                with self.subTest(name=name):
+                    error = call(name, kind, *args)
+                    self.assertEqual(error[:8], pack("<II", 1, 0))
+                    self.assertTrue(error[16:].decode())

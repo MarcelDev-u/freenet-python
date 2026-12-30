@@ -1,6 +1,6 @@
 """Use independent codecs for contract fields and their updates."""
 
-from freenet.guest import Requirements, _check_key, pack, unpack
+from freenet.guest import Deser, Requirements, _check_key, pack, unpack
 
 
 class Codec:
@@ -235,6 +235,15 @@ class RelatedStates:
         return Requirements(list(self._pending.items()))
 
 
+def _convert(method, *args):
+    try:
+        return method(*args)
+    except ValueError as error:
+        raise Deser(str(error))
+    except TypeError as error:
+        raise Deser(str(error))
+
+
 class TypedContract:
     """Use one state codec without the field headers of Contract."""
 
@@ -247,7 +256,7 @@ class TypedContract:
         self.delta = state if delta is None else delta
 
     def _params(self, data):
-        return self.parameters.decode(b"" if data is None else data)
+        return _convert(self.parameters.decode, b"" if data is None else data)
 
     def instance_id(self, parameters):
         key = self.hooks.instance_id(parameters)
@@ -256,12 +265,12 @@ class TypedContract:
 
     def validate(self, state, parameters=None, related=None):
         params = self._params(parameters)
-        return self.hooks.verify(self.state.decode(state), params,
-                                 RelatedStates(related))
+        value = _convert(self.state.decode, state)
+        return self.hooks.verify(value, params, RelatedStates(related))
 
     def update_batch(self, state, updates, parameters=None):
         params = self._params(parameters)
-        value = self.state.decode(state)
+        value = _convert(self.state.decode, state)
         related = RelatedStates()
         local = []
         # Every merge sees the last related state in the complete batch.
@@ -271,19 +280,21 @@ class TypedContract:
             elif item.state is not None:
                 related._states[item.related_to] = item.state
         for item in local:
-            change = Change(None, item.state, item.delta,
-                            self.state, self.delta)
+            change = _convert(Change, None, item.state, item.delta,
+                              self.state, self.delta)
             value = self.hooks.merge(value, params, change, related)
             if isinstance(value, Requirements):
                 return value
-        return self.state.encode(value)
+        return _convert(self.state.encode, value)
 
     def summarize(self, state, parameters=None):
         params = self._params(parameters)
-        return self.summary.encode(self.hooks.summarize(
-            self.state.decode(state), params))
+        return _convert(self.summary.encode, self.hooks.summarize(
+            _convert(self.state.decode, state), params))
 
     def get_delta(self, state, summary, parameters=None):
         params = self._params(parameters)
-        return self.delta.encode(self.hooks.delta(
-            self.state.decode(state), params, self.summary.decode(summary)))
+        value = _convert(self.state.decode, state)
+        known = _convert(self.summary.decode, summary)
+        return _convert(self.delta.encode, self.hooks.delta(value, params,
+                                                            known))
