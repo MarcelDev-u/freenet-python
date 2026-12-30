@@ -13,7 +13,11 @@ fn main() {
     io::stdin().read_to_end(&mut raw).unwrap();
     let input: InboundDelegateMsg = bincode::deserialize(&raw).unwrap();
     let context = input.get_context().unwrap().as_ref();
+    let echo = std::env::args().nth(1).as_deref() == Some("echo");
     let result: Result<Vec<OutboundDelegateMsg>, DelegateError> = match input {
+        InboundDelegateMsg::ApplicationMessage(ref msg) if echo => {
+            Ok(vec![reply(&msg.payload, context)])
+        }
         InboundDelegateMsg::ApplicationMessage(ref msg)
             if msg.payload.len() >= DelegateContext::MAX_SIZE =>
         {
