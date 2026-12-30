@@ -30,6 +30,9 @@ class Some:
     def __ne__(self, other):
         return not self == other
 
+    def __hash__(self):
+        return hash(self.value)
+
 
 def _check(condition):
     if not condition:

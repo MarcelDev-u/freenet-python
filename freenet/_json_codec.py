@@ -9,6 +9,23 @@ def _check(ok):
         raise ValueError("Invalid typed JSON value or limit")
 
 
+def _key_tag(schema, depth):
+    # Serde writes the inner scalar as an object key.
+    while depth > 0:
+        plan = _json_plan(schema)
+        if plan[0] in ("option", "wrapped"):
+            schema = plan[1]
+        elif plan[0] == "record":
+            _check(len(plan[1]) == 1 and getattr(
+                plan[2], "_sdk_positional", False))
+            schema = plan[1][0][1]
+        else:
+            _check(plan[0] in ("str", "char", "enum", "int", "bool"))
+            return plan[0]
+        depth -= 1
+    raise ValueError("JSON key exceeds depth limit")
+
+
 class Transfer:
     def __init__(self, write, items):
         self.write = write
@@ -113,8 +130,7 @@ class Transfer:
             return plan[3](result)
         if kind == "map":
             _check(type(value) is dict)
-            tag = _json_plan(plan[1])[0]
-            _check(tag in ("str", "char", "enum", "int", "bool"))
+            tag = _key_tag(plan[1], depth - 1)
             self.reserve(len(value))
             result = {}
             for key, item in value.items():
@@ -125,6 +141,7 @@ class Transfer:
                     _check(key in ("true", "false"))
                     key = key == "true"
                 key = child(plan[1], key)
+                _check(key is not None)
                 if write and tag == "int":
                     key = _json_int_key(key, True)
                 elif write and tag == "bool":
