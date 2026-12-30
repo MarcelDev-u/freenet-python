@@ -61,6 +61,14 @@ def _run_event(msg, params, call, event):
 class _Context:
     def __init__(self, call):
         self.call = call
+
+    def read_into(self, buffer):
+        if not isinstance(buffer, list):
+            raise TypeError("Supply a list for context bytes")
+        data = self.read_prefix(len(buffer))
+        for i in range(len(data)):
+            buffer[i] = data[i]
+        return len(data)
 """
 
 _ACTIONS = """
@@ -168,9 +176,9 @@ def _methods(callbacks: bool) -> tuple[str, str]:
     results = {"bytes": "fp_result(value.as_ptr(), value.len())",
                "int": "fp_int(value)", "bool": "fp_bool(value as i32)"}
     for name, (kind, count, template) in calls.items():
-        if name == "random_bytes":
-            guest += ("    def random_bytes(self, n):\n"
-                      "        return self.call(n, b'random_bytes')\n")
+        if name in {"random_bytes", "read_prefix"}:
+            guest += (f"    def {name}(self, n):\n"
+                      f"        return self.call(n, b'{name}')\n")
             count = 0
             expr = template.format("number")
         else:
@@ -214,7 +222,7 @@ def validate(fn: ast.FunctionDef) -> bool:
             or args.kwarg or args.defaults
             or (not callbacks and fn.decorator_list)):
         raise ValueError("Check the arguments to process")
-    methods = set(_delegate_host._CALLS)
+    methods = set(_delegate_host._CALLS) | {"read_into"}
     if callbacks:
         methods.update(events.METHODS, events.ACCESSORS)
     for node in ast.walk(fn):
