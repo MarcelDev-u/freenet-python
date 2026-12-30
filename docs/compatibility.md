@@ -19,9 +19,10 @@ desktop Python and PocketPy. It does not relax native frame validation.
 
 When writing a map, both modes reject distinct keys that produce the
 same encoded key. For example, two Python floats can round to the same
-`F32` key. When reading a map, strict mode also rejects distinct keys
-that compare equal after conversion. For custom keys, use equality
-rules that match the encoded fields.
+`F32` key. Both signs of floating-point zero count as the same key.
+When reading a map, both modes reject distinct keys that compare equal
+only because of custom equality rules. Rust mode still accepts repeated
+wire keys and keeps the last value.
 
 Both modes reject unpaired Unicode surrogate escapes, even in fields
 that the schema ignores. Rust can skip these escapes in ignored values.

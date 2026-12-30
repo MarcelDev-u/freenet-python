@@ -110,17 +110,29 @@ class _Buffer:
         self.items = codec.max_items
         self.limit = codec.max_bytes
         self.parts = []
+        self.key_parts = None
 
-    def take(self, n):
+    def capture(self, raw, floating):
+        if floating and raw[-1] == 128:
+            if raw[:-1] == bytes([0] * (len(raw) - 1)):
+                raw = bytes([0] * len(raw))
+        self.key_parts.append(raw)
+
+    def take(self, n, floating=False):
         _check(0 <= n <= len(self.data) - self.pos)
         start = self.pos
         self.pos += n
-        return self.data[start:self.pos]
+        raw = self.data[start:self.pos]
+        if self.key_parts is not None:
+            self.capture(raw, floating)
+        return raw
 
-    def emit(self, raw):
+    def emit(self, raw, floating=False):
         _check(len(raw) <= self.limit)
         self.limit -= len(raw)
         self.parts.append(raw)
+        if self.key_parts is not None:
+            self.capture(raw, floating)
 
     def number(self, width, value):
         if self.data is None:
@@ -148,9 +160,9 @@ class _Buffer:
             from _sdk_bincode import convert
             if write:
                 _check(type(value) is float)
-                self.emit(convert(value, plan[1]))
+                self.emit(convert(value, plan[1]), True)
                 return value
-            return convert(self.take(plan[1]), plan[1])
+            return convert(self.take(plan[1], True), plan[1])
         if kind in ("bool", "option", "wrapped"):
             if kind == "option":
                 _check(plan[1] is not type(None))
@@ -229,26 +241,31 @@ class _Buffer:
         _check(count <= self.items)
         self.items -= count
         if kind == "map":
-            if write:
-                tag = _plan(plan[1])[0]
-                check = tag not in ("int", "str", "char", "bytes",
-                                    "bool", "enum")
-                seen = {}
-                for key, item in value.items():
-                    start = len(self.parts)
-                    self.transfer(plan[1], key, depth - 1)
-                    if check:
-                        raw_key = _join(self.parts[start:])
-                        _check(raw_key not in seen)
-                        seen[raw_key] = True
-                    self.transfer(plan[2], item, depth - 1)
-                return value
+            tag = _plan(plan[1])[0]
+            check = tag not in ("int", "str", "char", "bytes", "bool", "enum")
+            seen = {}
             result = {}
-            for i in range(count):
-                key = self.transfer(plan[1], None, depth - 1)
-                _check(self.rust or key not in result)
-                result[key] = self.transfer(plan[2], None, depth - 1)
-            return result
+            entries = value.items() if write else range(count)
+            for entry in entries:
+                if check:
+                    self.key_parts = []
+                key = self.transfer(plan[1], entry[0] if write else None,
+                                    depth - 1)
+                if self.key_parts is not None:
+                    raw_key = _join(self.key_parts)
+                    self.key_parts = None
+                    if raw_key in seen:
+                        _check(self.rust and not write)
+                        key = seen[raw_key]
+                    else:
+                        _check(key not in result)
+                        seen[raw_key] = key
+                if write:
+                    self.transfer(plan[2], entry[1], depth - 1)
+                else:
+                    _check(self.rust or key not in result)
+                    result[key] = self.transfer(plan[2], None, depth - 1)
+            return value if write else result
         if write:
             for item in value:
                 self.transfer(plan[1], item, depth - 1)

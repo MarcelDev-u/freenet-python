@@ -54,9 +54,13 @@ class MapCollisionTests(unittest.TestCase):
                     codec.encode(values)
 
     def test_decode_equal_keys(self):
-        codec = JsonEncoder(dict[Same, U8])
-        with self.assertRaises(ValueError):
-            codec.decode(b'{"1":2,"2":3}')
+        raw = pack("<QBBBB", 2, 1, 2, 2, 3)
+        for mode in ("strict", "rust"):
+            with self.assertRaises(ValueError):
+                JsonEncoder(dict[Same, U8], compatibility=mode).decode(
+                    b'{"1":2,"2":3}')
+            with self.assertRaises(ValueError):
+                BincodeEncoder(dict[Same, U8], compatibility=mode).decode(raw)
 
     def test_signed_zero(self):
         for schema, values in [

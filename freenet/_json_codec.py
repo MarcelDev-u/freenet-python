@@ -175,10 +175,15 @@ class Transfer:
                 self.reserve(len(value))
                 entries = value.items()
             result = {}
+            decoded = {}
+            track = not write and self.rust and (
+                type(value) is _ObjectPairs or tag == "int")
             for key, item in entries:
+                name = key
                 if not write and tag == "int":
                     _check(0 < len(key) <= 40)
                     if self.rust and key == "-0":
+                        name = "0"
                         key = NegativeZero
                     else:
                         key = _json_int_key(key, False)
@@ -191,8 +196,13 @@ class Transfer:
                     key = _json_int_key(key, True)
                 elif write and tag == "bool":
                     key = "true" if key else "false"
-                if (write or not self.rust) and key in result:
-                    raise ValueError("Duplicate JSON map key after conversion")
+                if track and name in decoded:
+                    key = decoded[name]
+                else:
+                    if key in result:
+                        raise ValueError("Map keys compare equal")
+                    if track:
+                        decoded[name] = key
                 result[key] = child(plan[2], item)
             return result
         if kind == "bytes":

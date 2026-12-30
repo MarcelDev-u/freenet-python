@@ -130,9 +130,21 @@ def _plan(schema: Any, records: dict[type, _Plan],
     raise TypeError(f"Unsupported schema {schema!r}. Specify numeric widths.")
 
 
+def _track_key(plan: _Plan) -> bool:
+    return plan.kind not in ("integer", "str", "char", "bytes", "bool", "enum")
+
+
 class _Budget:
     def __init__(self, items: int):
         self.remaining = items
+        self.key_parts: list[bytes] | None = None
+
+    def capture(self, raw: bytes, floating: bool) -> None:
+        # Compare both signs of zero as one key. Keep the wire bytes intact.
+        if floating and raw in (b"\0" * 3 + b"\x80", b"\0" * 7 + b"\x80"):
+            raw = bytes(len(raw))
+        assert self.key_parts is not None
+        self.key_parts.append(raw)
 
     def reserve(self, count: int) -> None:
         if count > self.remaining:
@@ -146,10 +158,12 @@ class _Writer(_Budget):
         self.limit = limit
         self.data = bytearray()
 
-    def add(self, data: bytes) -> None:
+    def add(self, data: bytes, floating: bool = False) -> None:
         if len(data) > self.limit - len(self.data):
             raise ValueError("Bincode byte limit exceeded")
         self.data.extend(data)
+        if self.key_parts is not None:
+            self.capture(data, floating)
 
     def length(self, count: int, fixed: int | None = None) -> None:
         if fixed is None:
@@ -175,7 +189,7 @@ class _Writer(_Budget):
             self.add(value.to_bytes(width, "little", signed=signed))
         elif kind == "float":
             expect(float)
-            self.add(data.pack(value))
+            self.add(data.pack(value), floating=True)
         elif kind == "bool":
             expect(bool)
             self.add(bytes([value]))
@@ -209,15 +223,15 @@ class _Writer(_Budget):
             expect(dict)
             self.reserve(len(value))
             self.length(len(value))
-            # Rounding and custom equality can give two keys the same bytes.
-            check = data[0].kind not in ("integer", "str", "char", "bytes",
-                                         "bool", "enum")
+            check = _track_key(data[0])
             seen: set[bytes] = set()
             for key, obj in value.items():
-                start = len(self.data)
-                child(data[0], key)
                 if check:
-                    raw_key = bytes(self.data[start:])
+                    self.key_parts = []
+                child(data[0], key)
+                if self.key_parts is not None:
+                    raw_key = b"".join(self.key_parts)
+                    self.key_parts = None
                     if raw_key in seen:
                         raise ValueError("Duplicate encoded bincode key")
                     seen.add(raw_key)
@@ -246,11 +260,14 @@ class _Reader(_Budget):
         self.data = data
         self.pos = 0
 
-    def take(self, n: int) -> bytes:
+    def take(self, n: int, floating: bool = False) -> bytes:
         if n > len(self.data) - self.pos:
             raise ValueError("Incomplete bincode value")
         self.pos += n
-        return self.data[self.pos - n:self.pos]
+        raw = self.data[self.pos - n:self.pos]
+        if self.key_parts is not None:
+            self.capture(raw, floating)
+        return raw
 
     def number(self, width: int = 8, signed: bool = False) -> int:
         return int.from_bytes(self.take(width), "little", signed=signed)
@@ -266,7 +283,7 @@ class _Reader(_Budget):
         if kind == "integer":
             return self.number(*data)
         if kind == "float":
-            return data.unpack(self.take(data.size))[0]
+            return data.unpack(self.take(data.size, floating=True))[0]
         if kind == "NoneType":
             return None
         if kind in ("bool", "option", "wrapped"):
@@ -295,8 +312,23 @@ class _Reader(_Budget):
             length = self.number()
             self.reserve(length)
             result = {}
+            check = _track_key(data[0])
+            keys: dict[bytes, Any] = {}
             for _ in range(length):
+                if check:
+                    self.key_parts = []
                 key = child(data[0])
+                if self.key_parts is not None:
+                    raw_key = b"".join(self.key_parts)
+                    self.key_parts = None
+                    if raw_key in keys:
+                        if not self.rust:
+                            raise ValueError("Duplicate encoded bincode key")
+                        key = keys[raw_key]
+                    else:
+                        if key in result:
+                            raise ValueError("Map keys compare equal")
+                        keys[raw_key] = key
                 if not self.rust and key in result:
                     raise ValueError("Duplicate map key")
                 result[key] = child(data[1])
