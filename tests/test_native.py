@@ -181,6 +181,72 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(TransportError):
                 await session.next_stream()
 
+    async def paused(self, session, task, expected):
+        async def wait():
+            while session._pending is None:
+                if task.done():
+                    self.fail("Reader did not pause")
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(wait(), 1)
+        self.assertEqual(session._pending, expected)
+        self.assertFalse(task.done())
+
+    async def test_slow_consumer(self):
+        frame = block(9, OK)
+        self.events = [PEERS, FRAMES["raw_header"], frame, OK]
+        async with NativeSession(self.url, max_size=20, timeout=1) as session:
+            await session.send(QUERY)
+            slow = await session.next_stream()
+            fast = await session.next_stream()
+            task = asyncio.create_task(fast.assemble())
+            await self.paused(session, task, frame)
+            self.assertEqual(session._inbox.buffered, len(PEERS))
+            self.assertEqual(await slow.assemble(), PEERS)
+            self.assertEqual(await asyncio.wait_for(task, 1), OK)
+            self.assertEqual(await session.recv(), OK)
+
+    async def test_consumer_cancel_during_pause(self):
+        frame = block(9, OK)
+        self.events = [PEERS, FRAMES["raw_header"], frame, OK]
+        async with NativeSession(self.url, max_size=20, timeout=1) as session:
+            await session.send(QUERY)
+            slow = await session.next_stream()
+            fast = await session.next_stream()
+            task = asyncio.create_task(fast.assemble())
+            await self.paused(session, task, frame)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual(await slow.assemble(), PEERS)
+            self.assertEqual(await session.recv(), OK)
+            self.assertFalse(session._inbox.active)
+
+    async def test_wait_for_slot(self):
+        self.events = [OK] * 8 + [PEERS]
+        async with self.session as session:
+            await session.send(QUERY)
+            handles = [await session.next_stream() for _ in range(8)]
+            task = asyncio.create_task(session.next_stream())
+            await self.paused(session, task, PEERS)
+            await handles.pop().aclose()
+            stream = await asyncio.wait_for(task, 1)
+            self.assertEqual(await stream.assemble(), PEERS)
+            for handle in handles:
+                self.assertEqual(await handle.assemble(), OK)
+
+    async def test_stalled_consumer(self):
+        self.events = [PEERS, FRAMES["raw_header"], block(9, OK)]
+        async with NativeSession(self.url, max_size=20, timeout=1) as session:
+            await session.send(QUERY)
+            slow = await session.next_stream()
+            fast = await session.next_stream()
+            with self.assertRaises(asyncio.TimeoutError):
+                await fast.assemble()
+            self.assertIsNone(session._pending)
+            with self.assertRaises(TransportError):
+                await slow.assemble()
+
     async def test_close_unread(self):
         self.events = [FRAMES["raw_header"], PEERS, block(9, OK), OK]
         async with self.session as session:
