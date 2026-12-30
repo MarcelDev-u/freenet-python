@@ -6,7 +6,9 @@ bytes. The codec for the main contract does not apply to a dependency.
 ## Supply related states
 
 Use an open client. In this example the main contract accepts JSON.
-The dependency has a different format.
+The dependency has a different format. The JSON codec rejects
+nonfinite floating-point numbers and unpaired Unicode surrogates
+in keys and values.
 
 ```python
 from freenet import JSON

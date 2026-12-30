@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+import re
 from collections.abc import Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -47,8 +49,26 @@ def _reject_constant(token: str) -> None:
     raise ValueError(f"Invalid JSON number: {token}")
 
 
+def _finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("JSON number out of range")
+    return value
+
+
+# Skip literal backslashes and complete pairs. Check before duplicate
+# keys can hide an invalid string.
+_SURROGATE = re.compile(
+    rb"\\\\|\\u[dD][89aAbB]..\\u[dD][c-fC-F]..|(\\u[dD][89a-fA-F])"
+)
+
+
 def _decode_json(data: bytes) -> Any:
-    return json.loads(data.decode(), parse_constant=_reject_constant)
+    if b"\\ud" in data or b"\\uD" in data:
+        if any(m[1] for m in _SURROGATE.finditer(data)):
+            raise ValueError("Unpaired surrogate in JSON")
+    return json.loads(data.decode(), parse_constant=_reject_constant,
+                      parse_float=_finite_float)
 
 
 def _raw(data: bytes) -> bytes:
