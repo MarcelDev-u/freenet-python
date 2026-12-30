@@ -76,3 +76,25 @@ def update(state, data, delta):
 The reason crosses the WASM boundary. Core decides which details reach a
 client. Use only public information in rejection messages. Other Python
 exceptions keep the generic error path.
+
+## Send a FlatBuffers error
+
+For a test server or proxy, call `error.to_flatbuffers()` on a
+`NativeError` or `WsApiError`. The default sends the exception text
+without private details. Use `include_details=True` only if the receiver
+may see the complete Rust error message. It can contain the cause,
+a contract or delegate ID, the client ID or a secret identifier hash.
+
+```python
+from freenet import ContractKey
+from freenet.errors import ContractError, WsApiError
+
+key = ContractKey.from_code(b"example")
+failure = ContractError.update_exec_error(key, "invalid state")
+frame = failure.to_flatbuffers()
+bad_request = WsApiError.deserialization("missing message")
+```
+
+`ContractError.invalid_put(key)` and `ContractError.invalid_update(key)`
+select different operations. Both carry the cause `invalid put` in
+freenet-stdlib 0.12.4. Use `.operation` to distinguish them.
