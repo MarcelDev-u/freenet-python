@@ -1,5 +1,6 @@
 """Compare default Rust struct and enum layouts on both runtimes."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -58,7 +59,7 @@ def process(message):
 RUST = """
 use freenet_stdlib::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::io::{self, Read, Write};
+use std::io;
 use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
@@ -84,14 +85,17 @@ fn main() {
     assert!(JsonEncoder::serialize(&bad).is_err());
     let units = BTreeMap::from([(Unit, 1u8)]);
     assert!(JsonEncoder::serialize(&units).is_err());
-    let mut buffer = Vec::new();
-    io::stdin().read_to_end(&mut buffer).unwrap();
-    if let Ok(value) = JsonEncoder::<Record>::deserialize(&buffer) {
-        let json = JsonEncoder::serialize(&value).unwrap();
-        let blob = BincodeEncoder::serialize(&value).unwrap();
-        io::stdout().write_all(&json).unwrap();
-        io::stdout().write_all(&blob).unwrap();
+    let frames: Vec<Vec<u8>> = serde_json::from_reader(io::stdin()).unwrap();
+    let mut replies = Vec::new();
+    for frame in frames {
+        let reply = JsonEncoder::<Record>::deserialize(&frame).ok().map(|v| {
+            let mut data = JsonEncoder::serialize(&v).unwrap();
+            data.extend(BincodeEncoder::serialize(&v).unwrap());
+            data
+        });
+        replies.push(reply);
     }
+    serde_json::to_writer(io::stdout(), &replies).unwrap();
 }
 """
 
@@ -118,12 +122,11 @@ class LayoutTests(unittest.TestCase):
                 CRATE.replace("sdk-schema", "sdk-json-layouts"))
             (root / "src").mkdir()
             (root / "src/main.rs").write_text(RUST)
-            for frame in GOOD + BAD:
-                with self.subTest(frame=frame):
-                    data = subprocess.check_output(
-                        ["cargo", "run", "--quiet"], cwd=root, input=frame)
-                    self.assertEqual(data, DATA + BLOB if frame in GOOD
-                                     else b"")
+            frames = json.dumps([list(data) for data in GOOD + BAD])
+            output = subprocess.check_output(
+                ["cargo", "run", "--quiet"], cwd=root, input=frames.encode())
+            expected = [list(DATA + BLOB)] * len(GOOD) + [None] * len(BAD)
+            self.assertEqual(json.loads(output), expected)
 
     @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY"), "needs Zig")
     def test_guest(self):
