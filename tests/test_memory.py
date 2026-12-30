@@ -17,6 +17,20 @@ class MemoryTests(unittest.TestCase):
         self.mem = Memory(lambda: self.data)
         self.buf = self.mem.buffer(8)
 
+    def test_pointers(self):
+        for name, offset in (("pointer", 8), ("read_pointer", 40),
+                             ("write_pointer", 44)):
+            self.assertEqual(getattr(self.buf, name), offset)
+            with self.assertRaises(AttributeError):
+                setattr(self.buf, name, 0)
+        self.data = self.data.copy()
+        pack_into("<qq", self.data, 24, 48, 52)
+        self.assertEqual(self.buf.read_pointer, 48)
+        self.assertEqual(self.buf.write_pointer, 52)
+        self.buf.write(b"abc")
+        self.buf.read(1)
+        self.assertEqual(self.mem.read(48, 8), pack("<II", 1, 3))
+
     def test_positions(self):
         self.buf.write(b"abc")
         self.assertEqual(self.buf.read(1), b"a")
@@ -53,6 +67,9 @@ class MemoryTests(unittest.TestCase):
             before = bytes(self.data)
             with self.assertRaises(ValueError):
                 self.buf.write(b"x")
+            for name in ("pointer", "read_pointer", "write_pointer"):
+                with self.assertRaises(ValueError):
+                    getattr(self.buf, name)
             self.assertEqual(self.data, before)
             self.data = original
         with self.assertRaises(ValueError):
@@ -92,7 +109,11 @@ class MemoryTests(unittest.TestCase):
             buf = mem.buffer(ptr)
             memory.grow(store, 1)
             buf.write(frame)
-            return ptr
+            self.assertEqual(buf.pointer, ptr)
+            self.assertEqual(mem.read(buf.read_pointer, 4), bytes(4))
+            self.assertEqual(mem.read(buf.write_pointer, 4),
+                             pack("<I", len(frame)))
+            return buf.pointer
 
         ret = api["summarize_state"](store, send(b""), send(b"abc"))
         self.assertEqual(mem.contract_result(ret),
