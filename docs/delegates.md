@@ -157,3 +157,24 @@ Decoders raise `ProtocolError` on malformed or trailing data. They
 reject contexts of 409600 bytes or more, inconsistent contract keys,
 duplicate related IDs and collections above one million entries.
 A valid delegate error is a return value.
+
+### Inspect and copy message contexts
+
+Use `abi.get_context(message)` for a routing context. Empty bytes mean
+an empty context. Wakeups, lifecycle events, prompts and context updates
+return `None`. A `ContextUpdated` action carries its new value in
+`action.context` independently of routing.
+
+```python
+read = abi.ContractRequest("get", bytes(32))
+first = abi.with_context(read, b"ticket")
+second = abi.append_context(first, b"-2")
+assert abi.get_context(second) == b"ticket-2"
+assert abi.get_context(read) == b""
+assert not abi.processed(second)
+```
+
+Both operations create a copy. They raise `ValueError` when a message
+has no routing context or the new length reaches `abi.MAX_CONTEXT`
+(409600 bytes). Use `abi.processed(action)` for outbound actions.
+Prompts and context updates always count as processed.

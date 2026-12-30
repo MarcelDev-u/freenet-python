@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from struct import pack
-from typing import Literal
+from typing import Literal, TypeVar
 
 from . import bincode, wire
 from .delegates import (
@@ -15,7 +15,7 @@ from .delegates import (
 from .wire import ProtocolError
 
 
-_MAX_CONTEXT = 409600
+MAX_CONTEXT = 409600
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,10 +133,55 @@ def _blob(data: bytes) -> bytes:
     return bincode._size(data) + data
 
 
-def _context(data: bytes) -> bytes:
-    if len(data) >= _MAX_CONTEXT:
+def _check_context(data: bytes, previous: int = 0) -> None:
+    if not isinstance(data, bytes):
+        raise TypeError("Expected bytes for delegate context")
+    if len(data) + previous >= MAX_CONTEXT:
         raise ValueError("Delegate context must be below 409600 bytes")
+
+
+def _context(data: bytes) -> bytes:
+    _check_context(data)
     return _blob(data)
+
+
+_Message = TypeVar("_Message", bound=Inbound | Outbound)
+
+
+def get_context(value: Inbound | Outbound) -> bytes | None:
+    """Return the routing context, or None for messages without one."""
+    if isinstance(value, (WakeupFired, Installed, NodeStarted,
+                          RequestUserInput, ContextUpdated)):
+        return None
+    _check_context(value.context)
+    return value.context
+
+
+def with_context(value: _Message, context: bytes) -> _Message:
+    """Return a copy with a replacement routing context."""
+    if isinstance(value, (WakeupFired, Installed, NodeStarted,
+                          RequestUserInput, ContextUpdated)):
+        raise ValueError("Message has no routing context")
+    _check_context(context)
+    return replace(value, context=context)
+
+
+def append_context(value: _Message, data: bytes) -> _Message:
+    """Return a copy with data appended to its routing context."""
+    current = get_context(value)
+    if current is None:
+        raise ValueError("Message has no routing context")
+    _check_context(data, len(current))
+    return with_context(value, current + data)
+
+
+def processed(value: Outbound) -> bool:
+    """Read the flag used by the runtime when dispatching an action."""
+    if isinstance(value, (RequestUserInput, ContextUpdated)):
+        return True
+    if not isinstance(value.processed, bool):
+        raise TypeError("Expected a Boolean")
+    return value.processed
 
 
 def _flag(value: bool) -> bytes:
@@ -240,7 +285,7 @@ class _Frame(bincode._Reply):
 
     def context(self) -> bytes:
         size = self.u64()
-        if size >= _MAX_CONTEXT:
+        if size >= MAX_CONTEXT:
             raise ProtocolError("Invalid delegate context length")
         return bytes(self.take(size))
 
