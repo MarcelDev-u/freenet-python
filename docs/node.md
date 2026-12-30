@@ -50,3 +50,22 @@ async def uptime(node: Node) -> int | None:
     info = report["node_info"]
     return None if info is None else info["uptime_seconds"]
 ```
+
+## Diagnose one contract
+
+Use `Diagnostics.basic_status()` for node and network information.
+It is equivalent to `Diagnostics()`. Use `Diagnostics.full()` for all
+contracts. To inspect how updates reach subscribers for one contract,
+supply its complete key.
+
+```python
+from freenet import ContractKey, Diagnostics
+
+
+async def inspect_updates(node, digest, parameters):
+    key = ContractKey.from_hash(digest, parameters)
+    config = Diagnostics.for_update_propagation_debugging(key)
+    return await node.diagnostics(config)
+```
+
+This request includes peer and subscriber IDs. Keep the report private.
