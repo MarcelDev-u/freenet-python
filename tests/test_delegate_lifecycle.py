@@ -113,3 +113,33 @@ class LifecycleTests(unittest.TestCase):
                 12, b'"Choose"', (b"yes", b"no")))
             reply = call(bincode._inbound(prompt.reply(b"yes")))
             self.assertEqual(reply, ApplicationMessage(b"yes", processed=True))
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY") == "1" and
+                         shutil.which("node"), "needs Zig and Node.js")
+    def test_unsigned_time(self):
+        source = """
+def process(data, params, ctx, event):
+    last = ctx.down_since_ms()
+    raw = ctx.down_since_bytes()
+    if last < 0:
+        return event + b"-" + raw
+    return event + b"+" + raw
+"""
+        with TemporaryDirectory() as tmp:
+            entry = Path(tmp) / "delegate.py"
+            entry.write_text(source)
+            target = entry.with_suffix(".wasm")
+            for backend in ("static", "embedded", "pocketpy"):
+                target.write_bytes(wasm.build_file(
+                    entry, kind="delegate", backend=backend))
+                for ms in (None, 0, 2**63 - 1, 2**63, 2**64 - 1):
+                    raw = b"" if ms is None else pack("<Q", ms)
+                    payload = pack("<IIB", 10, 1, ms is not None) + raw
+                    result = subprocess.check_output(
+                        ["node", "-e", RUN, str(target)], input=payload)
+                    reply = bincode._Reply(result)
+                    self.assertEqual(reply.u32(), 0)
+                    message, = reply.many(reply.message)
+                    sign = b"-" if ms is None or ms >= 2**63 else b"+"
+                    self.assertEqual(message.payload,
+                                     b"node_started" + sign + raw)

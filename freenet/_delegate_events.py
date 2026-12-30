@@ -15,7 +15,10 @@ ACCESSORS = {
     "event_processed": ("bool", 0, "_input.processed"),
     "sender_key": ("bytes", 0, "key_bytes(_input.sender)"),
     "target_key": ("bytes", 0, "key_bytes(_input.target)"),
-    "down_since_ms": ("int", 0, "_input.down_since"),
+    "down_since_ms": ("int", 0, "_input.down_since.and_then(|ms| "
+                      "i64::try_from(ms).ok()).unwrap_or(-1)"),
+    "down_since_bytes": ("bytes", 0, "_input.down_since.map(|ms| "
+                         "ms.to_le_bytes().to_vec()).unwrap_or_default()"),
     "event_context": ("bytes", 0,
                       "_inbound.get_context().map(|v| v.as_ref().to_vec())"
                       ".unwrap_or_default()"),
@@ -139,7 +142,7 @@ struct Event<'a> {
     processed: bool,
     success: bool,
     request_id: i64,
-    down_since: i64,
+    down_since: Option<u64>,
 }
 
 impl<'a> Event<'a> {
@@ -156,7 +159,7 @@ impl<'a> Event<'a> {
     fn read(msg: &'a InboundDelegateMsg) -> Option<Self> {
         use InboundDelegateMsg as In;
         let mut e = Event {
-            success: true, request_id: -1, down_since: -1, ..Self::default()
+            success: true, request_id: -1, ..Self::default()
         };
         match msg {
             In::ApplicationMessage(m) => {
@@ -204,9 +207,7 @@ impl<'a> Event<'a> {
             In::Lifecycle(LifecycleEvent::Installed) => e.kind = b"installed",
             In::Lifecycle(LifecycleEvent::NodeStarted { down_since_ms }) => {
                 e.kind = b"node_started";
-                if let Some(ms) = down_since_ms {
-                    e.down_since = i64::try_from(*ms).ok()?;
-                }
+                e.down_since = *down_since_ms;
             }
             _ => return None,
         }
@@ -295,6 +296,7 @@ impl DelegateInterface for PythonDelegate {
         ctx: &mut DelegateCtx, params: Parameters<'static>,
         origin: Option<MessageOrigin>, inbound: InboundDelegateMsg,
     ) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
+        check_context(&inbound)?;
         let Some(input) = Event::read(&inbound) else {
             return Ok(Vec::new());
         };

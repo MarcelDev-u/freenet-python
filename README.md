@@ -14,6 +14,8 @@ It also supports the native bincode 1 client protocol of freenet-stdlib
 
 | Task | Guide |
 | --- | --- |
+| Share typed JSON records with Rust | `docs/json.md` |
+| Access guest memory from a WASM host | `docs/memory.md` |
 | Build a single Python contract or delegate | `docs/single-file.md` |
 | Bundle Python packages and loops | `docs/pocketpy.md` |
 | Use C and C++ in a Python contract | `docs/native-hooks.md` |
@@ -46,6 +48,17 @@ Rust is optional if you already have compiled modules.
 The low-level `wire.update` function now requires `code_hash`. Use
 `wire.code_hash(code)` with the raw WASM bytes. The high-level client
 can fetch the code and cache the verified hash automatically.
+
+## Upgrade from 0.2.0.dev6
+
+- Rebuild delegates to reject incoming contexts of 409600 bytes or
+  more before the hook runs. Restart events now reach the hook even
+  when their timestamp exceeds the signed 64-bit range. Use
+  `ctx.down_since_bytes()` to read the full unsigned timestamp.
+- Check existing manifests for compact wakeup lists and lifecycle
+  objects. The SDK now reads entries that it previously skipped.
+- Use `JsonEncoder(Record)` for a typed schema on the desktop and in
+  PocketPy. Existing untyped `JSON` codecs still work.
 
 ## Upgrade from 0.2.0.dev5
 

@@ -1,0 +1,109 @@
+# Share JSON records with Rust
+
+Use `JsonEncoder` to check a record on the desktop and in PocketPy.
+Use `JSON` for a desktop application that reads untyped JSON values.
+Set up the [PocketPy build tools](pocketpy.md) before you compile a guest.
+
+Save the following schema in `reading.py`.
+
+```python
+from dataclasses import dataclass
+from enum import Enum
+
+from freenet import JsonEncoder
+from freenet.serde import I16
+
+
+class Status(Enum):
+    Ready = 1
+    Offline = 2
+
+
+@dataclass
+class Reading:
+    status: Status
+    temperatures: list[I16]
+    label: str | None
+
+
+codec = JsonEncoder(Reading)
+```
+
+This schema matches the following Rust types with the default Serde
+representation.
+
+```rust
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+enum Status { Ready, Offline }
+
+#[derive(Serialize, Deserialize)]
+struct Reading {
+    status: Status,
+    temperatures: Vec<i16>,
+    label: Option<String>,
+}
+```
+
+Import the codec in your desktop application. Use
+`client.contract(key, codec)` to read and update typed records.
+You can also use the codec directly.
+
+```python
+from reading import codec
+
+value = codec.decode(b'{"status":"Ready","temperatures":[-7,1]}')
+assert value.label is None
+assert codec.encode(value) == (
+    b'{"status":"Ready","temperatures":[-7,1],"label":null}'
+)
+```
+
+A delegate can use the same schema. Save this code in `delegate.py`
+beside `reading.py`. Run `freenet-async build delegate.py --backend pocketpy`.
+
+```python
+from reading import codec
+
+
+def process(message):
+    value = codec.decode(message)
+    value.label = "measured"
+    return codec.encode(value)
+```
+
+Use the same methods in your contract hooks. See the [complete shared
+record](../tests/json_record.py), [Rust definition](../tests/json_record.rs)
+and [compiled checks](../tests/test_json_record.py).
+
+## Select compatible types
+
+Follow the [schema rules](bincode.md) for field types, integer widths,
+fixed arrays and guest declarations. JSON has these additional rules.
+
+- A record is an object. Its field names are case-sensitive. Extra
+  fields are ignored. Missing optional fields become `None`. Other
+  fields are required. Duplicate keys cause an error.
+- An enum member uses its name. For `Variants`, use an empty record for
+  a unit variant or a record with named fields for a struct variant.
+  The variant name is the class name. A struct variant has one outer
+  object key, such as `{"Changed":{"data":[0,255]}}`.
+- Use string or `Char` map keys. Bytes use an array of unsigned integers
+  from 0 to 255. Tuples and lists use arrays.
+- JSON uses `null` for an absent option and for the unit value.
+  The encoder rejects `Some(None)` because the decoder cannot recover
+  the distinction. Use Bincode to preserve both states.
+- Use finite floats and integers in range. A decimal fraction or exponent
+  is invalid in an integer field. Floating-point text and rounding can
+  differ between Python and Rust. Do not compare encoded floats by bytes.
+- Custom Serde attributes, serializers and alternate enum layouts need
+  a custom codec. Use the PocketPy backend for these Python record hooks.
+
+The default byte limit is 64 MiB per JSON document. The codec checks
+input size before parsing and output size after serialization. The
+default schema limits are 64 levels and one million collection items.
+The codec checks those limits when it converts the parsed tree. The
+parser can allocate the tree before the checks. The guest parser also
+limits JSON nesting to 128 levels. Set `max_bytes`, `max_items` and
+`max_depth` on the codec to fit your application and WASM memory.

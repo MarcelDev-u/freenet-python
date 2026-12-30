@@ -257,3 +257,49 @@ class BincodeEncoder:
                 next_parts.append(block)
             parts = next_parts
         return parts[0] if parts else b""
+
+
+def _json_plan(schema):
+    plan = _plan(schema)
+    if plan[0] == "record":
+        def record(items):
+            return schema(*[items[k] for k, spec in plan[1]])
+        return ("record", plan[1], schema, record)
+    return plan
+
+
+def _json_int(value, size, signed):
+    _integer(value, size, signed)
+    return value
+
+
+def _json_float(value, size, write):
+    from _sdk_bincode import atom, convert
+    from long_v1 import long
+    if not write and type(value) is int:
+        value = float(value)
+    if not write and type(value) is long:
+        value = convert(atom(str(value)[:-1].encode(), 4), 8)
+    _check(type(value) is float)
+    return convert(convert(value, size), size)
+
+
+class JsonEncoder(BincodeEncoder):
+    def decode(self, data):
+        from freenet._json_codec import Transfer
+        from freenet._guest_json import Reader
+        _check(type(data) is bytes and len(data) <= self.max_bytes)
+        reader = Reader(data)
+        tree = reader.read(128)
+        _check(reader.peek() == -1)
+        return Transfer(False, self.max_items).visit(
+            self.schema, tree, self.max_depth)
+
+    def encode(self, value):
+        from freenet._json_codec import Transfer
+        from freenet._guest_json import dump
+        tree = Transfer(True, self.max_items).visit(
+            self.schema, value, self.max_depth)
+        data = dump(tree).encode()
+        _check(len(data) <= self.max_bytes)
+        return data

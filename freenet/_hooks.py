@@ -267,6 +267,16 @@ fn delegate_reject<T>(err: DelegateError) -> Option<T> {
     None
 }
 
+// Bincode can construct a context without calling DelegateContext::new.
+fn check_context(input: &InboundDelegateMsg) -> Result<(), DelegateError> {
+    if input.get_context().is_some_and(
+        |ctx| ctx.as_ref().len() >= DelegateContext::MAX_SIZE
+    ) {
+        return Err(DelegateError::Deser("Invalid context length".into()));
+    }
+    Ok(())
+}
+
 fn delegate_result<T>(run: impl FnOnce() -> Option<T>)
     -> Result<T, DelegateError> {
     FAILURE.set(None);
@@ -293,6 +303,7 @@ impl DelegateInterface for PythonDelegate {
         _ctx: &mut DelegateCtx, parameters: Parameters<'static>,
         _origin: Option<MessageOrigin>, message: InboundDelegateMsg,
     ) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
+        check_context(&message)?;
         match message {
             InboundDelegateMsg::ApplicationMessage(mut msg) => {
                 msg.payload =

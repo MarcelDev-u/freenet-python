@@ -30,3 +30,11 @@ not publish files.
 
 Before publication, confirm the version, project ownership, distribution
 rights and license. Inspect the package description and both archives.
+
+To test guest memory, install Wasmtime for Python in the test
+environment. The tests also need the PocketPy build tools.
+Run the following command after you set up the compiler.
+
+```sh
+FREENET_TEST_WASMTIME=1 python -m unittest tests.test_memory
+```

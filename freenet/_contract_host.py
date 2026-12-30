@@ -63,7 +63,16 @@ static bool call_unsafe_random_bytes(int argc, py_StackRef argv) {
     if (argc != 1 || !py_isint(py_arg(0)))
         return TypeError("unsafe_random_bytes expects one integer");
     int64_t n = py_toint(py_arg(0));
-    if (n < 0 || n > 65535) return ValueError("Invalid byte count");
+    // PocketPy 2.2.1 stores the full allocation size in a signed int.
+    // On wasm32 PyObject takes 8 bytes and c11_bytes takes 4.
+    const int headers = 8 + 4;
+    if (n < 0 || n > INT32_MAX - headers)
+        return ValueError("Invalid byte count");
+    // py_newbytes assumes its allocator succeeds. Probe the same heap
+    // and release the block for immediate reuse by the VM.
+    void *block = py_malloc((size_t)n + headers);
+    if (!block) return ValueError("Insufficient memory for random bytes");
+    py_free(block);
     unsigned char *out = py_newbytes(py_retval(), (int)n);
     if (n) host_random(out, (unsigned)n);
     return true;
@@ -71,9 +80,16 @@ static bool call_unsafe_random_bytes(int argc, py_StackRef argv) {
 """, """
 #[no_mangle]
 unsafe extern "C" fn host_random(out: *mut u8, n: u32) {
-    // The caller allocates n bytes before this call.
-    let bytes = freenet_stdlib::rand::rand_bytes(n);
-    std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+    // PocketPy owns n uninitialized bytes. Bound the scratch buffer
+    // retained by rand_bytes and the temporary Vec it returns.
+    let mut offset = 0;
+    while offset < n {
+        let chunk = (n - offset).min(65536);
+        let bytes = freenet_stdlib::rand::rand_bytes(chunk);
+        std::ptr::copy_nonoverlapping(
+            bytes.as_ptr(), out.add(offset as usize), bytes.len());
+        offset += chunk;
+    }
 }
 """),
 }

@@ -37,7 +37,10 @@ from freenet_contract import unsafe_utc_millis, unsafe_random_bytes
   `ValueError` outside the signed 64-bit range. Precision depends on
   the host clock.
 - `unsafe_random_bytes(n)` returns bytes from the node's random number
-  generator. Supply an integer from 0 to 65535.
+  generator. Supply a nonnegative integer. PocketPy fills the result
+  in blocks of up to 64 KiB. The result and its 12-byte header must
+  fit a signed 32-bit size. Leave room in guest memory for the result,
+  temporary blocks and any copies your contract makes.
 
 Use these calls only for diagnostics on a disposable local node.
 Different peers can return different values. Never use these values

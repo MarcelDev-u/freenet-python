@@ -2,7 +2,9 @@
 
 Add a third argument to `process` to access the host. The first two
 arguments contain the application message and delegate parameters as
-bytes. One- and two-argument hooks still work.
+bytes. One- and two-argument hooks still work. Generated delegates
+reject incoming contexts of 409600 bytes or more before the hook
+can read secrets, write data or send a reply.
 
 This example stores a value for one web app. Register the delegate with
 the trusted app's raw 32-byte contract ID as its parameters. A native
@@ -58,7 +60,7 @@ Use positional arguments. Supply bytes unless the table specifies a number.
 | `ctx.log(text)` | Send UTF-8 bytes to the node log. Return True. |
 | `ctx.now_ns()` | Node time in nanoseconds since the Unix epoch |
 | `ctx.now_ms()` | Node time in milliseconds since the Unix epoch |
-| `ctx.random_bytes(count)` | Random bytes from the node. Use an integer from 0 to 65535. |
+| `ctx.random_bytes(count)` | Random bytes from the node. Use a nonnegative integer. |
 | `ctx.read()` | Current context bytes |
 | `ctx.read_prefix(n)` | At most the first `n` bytes of the context |
 | `ctx.len()`, `ctx.is_empty()` | Byte count or Boolean |
@@ -75,8 +77,11 @@ The node supplies the origin. A delegate caller replaces the web app
 origin. Do not treat an empty origin as proof of ownership. Context is
 temporary. Use secrets for persistent values.
 
-Keep secrets out of logs. The SDK limits each random request to 65535
-bytes. Contracts have separate [diagnostic imports](contract-host.md).
+Keep secrets out of logs. The delegate reserves space for the result.
+It requests random bytes in blocks of up to 64 KiB to limit temporary
+storage. The result must fit a WASM32 allocation and the available
+guest memory. Leave room for copies when you return a large message.
+Contracts have separate [diagnostic imports](contract-host.md).
 Never use clock or random output to determine replicated state.
 
 With static or embedded, a write, clear, set or remove call with no
@@ -189,7 +194,11 @@ Read event details with these methods.
   Check this identity before you act on a delegate message.
 - `ctx.request_id()` returns a user response ID or -1.
 - `ctx.down_since_ms()` returns the last known running time in milliseconds
-  since the Unix epoch or -1 if unavailable.
+  since the Unix epoch. It returns -1 if the time is absent or larger
+  than the maximum signed 64-bit integer.
+- `ctx.down_since_bytes()` returns all eight little-endian bytes of the
+  unsigned time. It returns empty bytes if the time is absent. Older
+  compilers skipped the event for times above the signed limit.
 - `ctx.event_context()` returns the event's context or empty bytes.
   The node can replace this field. Do not use it as an identity.
 - `ctx.event_processed()` reads the flag from an application message

@@ -18,8 +18,18 @@ _CALLS = {
             "std::str::from_utf8({0}).ok()?); true }}"),
     "now_ns": ("int", 0, "freenet_stdlib::time::now().timestamp_nanos_opt()?"),
     "now_ms": ("int", 0, "freenet_stdlib::time::now().timestamp_millis()"),
-    "random_bytes": ("bytes", 1, "freenet_stdlib::rand::rand_bytes("
-                     "u16::try_from({0}).ok()? as u32)"),
+    "random_bytes": ("bytes", 1, """{{
+        let n = usize::try_from({0}).ok()?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(n).ok()?;
+        // Bound the scratch space that the standard library retains.
+        while bytes.len() < n {{
+            let chunk = (n - bytes.len()).min(65536);
+            bytes.extend_from_slice(
+                &freenet_stdlib::rand::rand_bytes(chunk as u32));
+        }}
+        bytes
+    }}"""),
     "web_app": ("bytes", 0,
                 "match &_origin {{ Some(MessageOrigin::WebApp(id)) => "
                 "id.as_bytes().to_vec(), _ => Vec::new() }}"),
