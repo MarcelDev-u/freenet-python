@@ -105,9 +105,15 @@ class Transfer:
                         return member
             raise ValueError("Unknown JSON enum member")
         if kind == "variants":
+            # JSON uses the class name as the tag. Bincode uses an index.
+            tags = {}
             for variant in plan[1]:
+                tag = _json_plan(variant)[2].__name__
+                if tag in tags:
+                    raise ValueError("Duplicate JSON variant name")
+                tags[tag] = variant
+            for name, variant in tags.items():
                 record = _json_plan(variant)
-                name = record[2].__name__
                 if write and type(value) is record[2]:
                     if not record[1]:
                         return name

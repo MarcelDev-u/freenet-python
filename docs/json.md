@@ -89,7 +89,8 @@ fixed arrays and guest declarations. JSON has these additional rules.
   Use `null` for an absent optional field.
 - An enum member uses its name. For `Variants`, use an empty record for
   a unit variant or a record with named fields for a struct variant.
-  The variant name is the class name. A struct variant has one outer
+  Give each variant a unique class name. JSON uses this name as the tag.
+  A struct variant has one outer
   object key, such as `{"Changed":{"data":[0,255]}}`.
 - To use a Rust tuple struct or tuple variant, add `@positional` above
   `@dataclass`. With two or more fields the encoder writes an array.
