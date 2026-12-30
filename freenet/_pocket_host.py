@@ -74,6 +74,8 @@ class _Context:
 _ACTIONS = """
     def ask(self, ident, prompt, *choices):
         self.call(ident, b'ask', prompt, *choices)
+    def ask_json(self, ident, prompt, *choices):
+        self.call(ident, b'ask_json', prompt, *choices)
     def put_contract(self, code, params, state, related=None):
         pairs = []
         if related is not None:
@@ -151,6 +153,10 @@ _SPECIAL = """
     let items = choices.iter().map(|x| ClientResponse::new(x.to_vec()));
     output.push(ask(number, text, items.collect())?);
 }
+[b"ask_json", text, ref choices @ ..] => {
+    let items = choices.iter().map(|x| ClientResponse::new(x.to_vec()));
+    output.push(ask_json(number, text, items.collect())?);
+}
 [b"put_contract", code, params, state, ref pairs @ ..] => {
     let mut related = Vec::new();
     for pair in pairs.chunks(2) {
@@ -196,7 +202,7 @@ def _methods(callbacks: bool) -> tuple[str, str]:
     if callbacks:
         guest += _ACTIONS
         arms.append(_SPECIAL)
-        for name in sorted(events.METHODS - {"put_contract", "ask"}):
+        for name in sorted(events.METHODS - events.PROMPTS - {"put_contract"}):
             guest += (f"    def {name}(self, *args):\n"
                       f"        self.call(0, b'{name}', *args)\n")
             if name in actions:

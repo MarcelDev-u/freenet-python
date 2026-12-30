@@ -167,7 +167,8 @@ class _Program:
                 args.append(self.related(arg))
                 continue
             kind, code = self.expression(arg)
-            expected = "int" if attr.attr == "ask" and i == 0 else "bytes"
+            is_id = attr.attr in events.PROMPTS and i == 0
+            expected = "int" if is_id else "bytes"
             if kind != expected:
                 _fail(arg, f"Expected {expected}")
             args.append(code)
@@ -179,12 +180,12 @@ class _Program:
             if len(args) not in (minimum, minimum + 1):
                 _fail(node, "Supply IDs, state and an optional delta")
             message = events.update(related, args)
-        elif attr.attr == "ask":
+        elif attr.attr in events.PROMPTS:
             if len(args) < 2:
                 _fail(node, "Supply the request ID and prompt")
             choices = ", ".join(f"ClientResponse::new(({x}).to_vec())"
                                 for x in args[2:])
-            message = f"ask({args[0]}, {args[1]}, vec![{choices}])?"
+            message = f"{attr.attr}({args[0]}, {args[1]}, vec![{choices}])?"
         else:
             count, template = events.ACTIONS[attr.attr]
             if len(args) != count:
