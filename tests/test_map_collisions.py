@@ -1,6 +1,7 @@
 """Protect typed maps against silent key collisions."""
 
 from dataclasses import dataclass, field
+from enum import Enum
 import os
 from struct import pack
 from pathlib import Path
@@ -32,6 +33,17 @@ class Nested:
 @dataclass(frozen=True, eq=False)
 class Complex:
     counts: dict[tuple[U8, U8], U8]
+
+
+class Kind(Enum):
+    A = 1
+    B = 2
+
+    def __eq__(self, other):
+        return isinstance(other, Kind)
+
+    def __hash__(self):
+        return 1
 
 
 GUEST = """
@@ -116,6 +128,17 @@ class MapCollisionTests(unittest.TestCase):
                     codec.encode({first: 3, same: 4})
                 data = codec.encode({first: 3, other: 4})
                 self.assertEqual(list(codec.decode(data).values()), [3, 4])
+
+    def test_enum_identity(self):
+        codec = BincodeEncoder(Kind)
+        self.assertEqual(codec.encode(Kind.B), pack("<I", 1))
+        self.assertIs(codec.decode(pack("<I", 1)), Kind.B)
+
+    def test_enum_map(self):
+        for mode in ("strict", "rust"):
+            codec = BincodeEncoder(dict[Kind, U8], compatibility=mode)
+            with self.assertRaises(ValueError):
+                codec.decode(pack("<QIBIB", 2, 0, 1, 1, 2))
 
     def test_float_keys(self):
         codec = BincodeEncoder(dict[F32, U8])
