@@ -24,6 +24,16 @@ class Same:
     number: U8 = field(compare=False)
 
 
+@dataclass(frozen=True, eq=False)
+class Nested:
+    counts: dict[U8, U8]
+
+
+@dataclass(frozen=True, eq=False)
+class Complex:
+    counts: dict[tuple[U8, U8], U8]
+
+
 GUEST = """
 from freenet import BincodeEncoder
 from freenet.serde import F32, U8
@@ -88,6 +98,24 @@ class MapCollisionTests(unittest.TestCase):
                 result = codec.decode(raw)
                 self.assertEqual(list(result.values()), [3])
                 codec.encode(result)
+
+    def test_nested_map_key(self):
+        for cls, key in [(Nested, 1), (Complex, (1, 2))]:
+            first = cls({key: 2})
+            same = cls({key: 2})
+            other = cls({key: 4})
+            strict = BincodeEncoder(dict[cls, U8])
+            rust = BincodeEncoder(dict[cls, U8], compatibility="rust")
+            one = BincodeEncoder(cls).encode(first)
+            raw = pack("<Q", 2) + one + bytes([3]) + one + bytes([4])
+            with self.assertRaises(ValueError):
+                strict.decode(raw)
+            self.assertEqual(list(rust.decode(raw).values()), [4])
+            for codec in strict, rust:
+                with self.assertRaises(ValueError):
+                    codec.encode({first: 3, same: 4})
+                data = codec.encode({first: 3, other: 4})
+                self.assertEqual(list(codec.decode(data).values()), [3, 4])
 
     def test_float_keys(self):
         codec = BincodeEncoder(dict[F32, U8])
