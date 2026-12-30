@@ -36,6 +36,9 @@ It also supports the native bincode 1 client protocol of freenet-stdlib
 | Read large states in blocks | `docs/streaming.md` |
 | Inspect a node | `docs/node.md` |
 | Send bincode messages and read interleaved streams | `docs/native.md` |
+| Read native client messages | [Native requests](docs/native-requests.md) |
+| Write native replies for a test host | [Native responses](docs/native-responses.md) |
+| Migrate typed Rust data | [Bincode](docs/bincode.md) and [JSON](docs/json.md) |
 | Share bincode schemas with PocketPy guests | `docs/bincode.md` |
 | Handle native node errors | `docs/errors.md` |
 | Build Python or Rust contracts and delegates | `docs/wasm.md` |
