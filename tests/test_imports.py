@@ -82,6 +82,16 @@ class Imports(unittest.TestCase):
                     wasm.build_file(self.app, kind="delegate")
                 cargo.assert_not_called()
 
+    def test_check_arguments_before_substitution(self):
+        (self.root / "helpers.py").write_text("def keep(x): return b'a'")
+        for compile_hook in (static.translate, embedded._compile):
+            with self.assertRaisesRegex(ValueError, "Unknown typo"):
+                compile_hook(APP.replace("choose(message)", "choose(typo)"),
+                             "delegate", root=self.root)
+        local = APP.replace("return choose(message)",
+                            "alias = message\n    return choose(alias)")
+        static.translate(local, "delegate", root=self.root)
+
     def test_missing_package(self):
         self.app.write_text("from unknown_sdk_package123 import fn\n"
                             "def process(x): return fn(x)")

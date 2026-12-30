@@ -118,6 +118,25 @@ class _Calls(ast.NodeTransformer):
         self.stack = stack
         self.parameters: dict[str, ast.expr] = {}
         self.used: set[str] = set()
+        self.bound: set[str] = set()
+
+    def visit_FunctionDef(self, node):
+        args = node.args.posonlyargs + node.args.args
+        self.bound = {a.arg for a in args}
+        return self.generic_visit(node)
+
+    def visit_Assign(self, node):
+        self.generic_visit(node)
+        self.bound.update(t.id for t in node.targets
+                          if isinstance(t, ast.Name))
+        return node
+
+    def visit_If(self, node):
+        # Host hooks can return early. Branch locals end with the block.
+        outer = self.bound.copy()
+        self.generic_visit(node)
+        self.bound = outer
+        return node
 
     def visit_Name(self, node):
         if not self.stack:
@@ -163,6 +182,14 @@ class _Calls(ast.NodeTransformer):
             raise ValueError(f"Call a function from {module}")
         if node.keywords:
             raise ValueError(f"Use positional arguments for {member}")
+        # A helper can ignore an argument. Check it before substitution.
+        if not self.stack:
+            for arg in node.args:
+                if isinstance(arg, ast.Name) and arg.id not in self.bound:
+                    raise ValueError(f"Line {arg.lineno}: Unknown {arg.id}")
+                if isinstance(arg, ast.Constant) and type(arg.value) not in (
+                        int, bytes, bool):
+                    raise ValueError(f"Line {arg.lineno}: Invalid literal")
         args = [self.visit(a) for a in node.args]
         return self.library.expand(module, member, args, self.stack)
 
