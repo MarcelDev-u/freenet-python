@@ -12,6 +12,8 @@ It also supports the native query and stream formats of freenet-stdlib
 
 ## Guides in the source distribution
 
+- [Use the SDK in a browser with Pyodide](docs/browser.md)
+
 | Task | Guide |
 | --- | --- |
 | Supply dependencies or update a contract | `docs/related.md` |

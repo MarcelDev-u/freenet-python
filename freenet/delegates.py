@@ -6,8 +6,6 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import dataclass, field
 
-from blake3 import blake3
-
 from . import wire
 from .transport import Transport
 
@@ -32,7 +30,7 @@ class DelegateKey:
 
     @classmethod
     def from_code(cls, code: bytes, parameters: bytes = b"") -> DelegateKey:
-        return cls.from_hash(blake3(code).digest(), parameters)
+        return cls.from_hash(wire.code_hash(code), parameters)
 
     @property
     def address(self) -> str:
