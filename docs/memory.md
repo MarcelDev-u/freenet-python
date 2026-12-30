@@ -42,6 +42,12 @@ consumes bytes. Omit the size to consume all unread bytes. Check
 positions. It does not erase the bytes. Invalid ranges raise
 `ValueError`. Discard pointers when the guest takes back the allocation.
 
+Use `buffer.pointer` for the builder offset and `buffer.read_pointer` or
+`buffer.write_pointer` for the offset of each four-byte cursor. These
+read-only properties check the current layout on every access. They give
+byte offsets within guest memory. Use `buffer.info.consumed` and
+`buffer.info.written` for the cursor values.
+
 ## Stream a contract input
 
 Use `ContractInput` to send a known number of bytes from a binary file

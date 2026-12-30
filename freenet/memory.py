@@ -97,10 +97,29 @@ class Buffer:
             raise ValueError("Invalid buffer position")
         return BufferInfo(start, capacity, consumed, written), reader, writer
 
+    def _checked_layout(self) -> tuple[BufferInfo, int, int]:
+        with self._memory._bytes() as mem:
+            return self._layout(mem)
+
     @property
     def info(self) -> BufferInfo:
-        with self._memory._bytes() as mem:
-            return self._layout(mem)[0]
+        return self._checked_layout()[0]
+
+    @property
+    def pointer(self) -> int:
+        """Byte offset of the buffer builder in guest memory."""
+        self._checked_layout()
+        return self._pointer
+
+    @property
+    def read_pointer(self) -> int:
+        """Byte offset of the guest's four-byte read cursor."""
+        return self._checked_layout()[1]
+
+    @property
+    def write_pointer(self) -> int:
+        """Byte offset of the guest's four-byte write cursor."""
+        return self._checked_layout()[2]
 
     def write(self, data: bytes) -> None:
         self._append(data, partial=False)
