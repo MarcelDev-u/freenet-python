@@ -39,8 +39,9 @@ of `await item.read()` is `b"c"`.
 The update function receives the current state, the input bytes and a
 Boolean. The Boolean is true for a delta. The wrapper skips empty deltas.
 If a message contains a state and a delta, the wrapper uses the state.
-It rejects related updates. It checks full states and each merge result
-with `validate`. The application must define its own merge rules.
+It checks full states and each merge result with `validate`. Define
+[related hooks](related.md#write-related-hooks-in-python) to check
+dependencies and accept related updates.
 
 ## Write a delegate
 

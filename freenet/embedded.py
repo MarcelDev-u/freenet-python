@@ -7,15 +7,7 @@ from struct import pack
 from . import _delegate_host, _hooks, wasm
 
 
-_HOOKS: dict[str, dict[str, tuple[str, ...]]] = {
-    "contract": {
-        "validate": ("state",),
-        "update": ("state", "data", "delta"),
-        "summarize": ("state",),
-        "get_delta": ("state", "summary"),
-    },
-    "delegate": {"process": ("message",)},
-}
+_HOOKS = _hooks.SIGNATURES
 _COMPARE = {
     ast.Eq: 10, ast.NotEq: 11, ast.Lt: 12, ast.LtE: 13,
     ast.Gt: 14, ast.GtE: 15,
@@ -152,16 +144,18 @@ def _compile(source: str, kind: str) -> dict[str, bytes]:
             kind_type = bool if key == "delta" else bytes
             _annotation(arg.annotation, kind_type)
             names[arg.arg] = kind_type
-        _annotation(fn.returns, bool if fn.name == "validate" else bytes)
+        result_type = bool if fn.name in _hooks.PREDICATES else bytes
+        _annotation(fn.returns, result_type)
         if (len(fn.body) != 1 or not isinstance(fn.body[0], ast.Return)
                 or fn.body[0].value is None):
             raise ValueError(f"Use one return expression in {fn.name}")
         output, code = _expr(fn.body[0].value, names)
-        if output is not (bool if fn.name == "validate" else bytes):
+        if output is not result_type:
             raise ValueError(f"Incorrect return type for {fn.name}")
         result[fn.name] = _VERSION + code
-    if hooks.keys() != result.keys():
-        raise ValueError("Missing hooks: " + ", ".join(hooks.keys() - result))
+    missing = hooks.keys() - result.keys() - _hooks.RELATED.keys()
+    if missing:
+        raise ValueError("Missing hooks: " + ", ".join(sorted(missing)))
     return result
 
 
@@ -176,8 +170,8 @@ def _entry(name: str, inputs: tuple[str, ...]) -> str:
         else:
             signature.append(f"{arg}: &[u8]")
             args.append(f"Data(Cow::Borrowed({arg}))")
-    out = "bool" if name == "validate" else "Vec<u8>"
-    extract = "boolean" if name == "validate" else "bytes"
+    out = "bool" if name in _hooks.PREDICATES else "Vec<u8>"
+    extract = "boolean" if name in _hooks.PREDICATES else "bytes"
     return f"""
 fn {entry}({', '.join(signature)}) -> Option<{out}> {{
     run(include_bytes!("{name}.bin"), &[{', '.join(args)}])?.{extract}()
@@ -191,8 +185,11 @@ def _write(path: Path, kind: str, programs: dict[str, bytes]) -> None:
         if not target.exists() or target.read_bytes() != programs["lib.rs"]:
             target.write_bytes(programs["lib.rs"])
         return
-    wrapper = _hooks.CONTRACT if kind == "contract" else _hooks.DELEGATE
-    glue = "".join(_entry(k, v) for k, v in _HOOKS[kind].items())
+    wrapper = _hooks.DELEGATE
+    if kind == "contract":
+        wrapper = _hooks.contract(programs)
+    glue = "".join(_entry(k, v) for k, v in _HOOKS[kind].items()
+                   if k in programs)
     files = {f"{k}.bin": code for k, code in programs.items()}
     files["lib.rs"] = (wrapper + _VM + glue).encode()
     for name, data in files.items():
