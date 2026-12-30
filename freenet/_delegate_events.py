@@ -38,7 +38,8 @@ ACTIONS = {
 }
 
 
-METHODS = set(ACTIONS) | {"update_contract", "update_related", "ask"}
+PROMPTS = {"ask", "ask_json"}
+METHODS = set(ACTIONS) | {"update_contract", "update_related"} | PROMPTS
 
 
 def update(related: bool, args: list[str]) -> str:
@@ -227,7 +228,17 @@ fn context_updated(data: &[u8]) -> Option<OutboundDelegateMsg> {
 fn ask(id: i64, text: &[u8], choices: Vec<ClientResponse<'static>>)
     -> Option<OutboundDelegateMsg> {
     let text = std::str::from_utf8(text).ok()?;
-    let prompt = serde_json::Value::String(text.into());
+    prompt(id, serde_json::Value::String(text.into()), choices)
+}
+
+fn ask_json(id: i64, data: &[u8], choices: Vec<ClientResponse<'static>>)
+    -> Option<OutboundDelegateMsg> {
+    prompt(id, serde_json::from_slice(data).ok()?, choices)
+}
+
+fn prompt(id: i64, prompt: serde_json::Value,
+          choices: Vec<ClientResponse<'static>>)
+    -> Option<OutboundDelegateMsg> {
     Some(OutboundDelegateMsg::RequestUserInput(UserInputRequest {
         request_id: id.try_into().ok()?,
         message: NotificationMessage::try_from(&prompt).ok()?,
