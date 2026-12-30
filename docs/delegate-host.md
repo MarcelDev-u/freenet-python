@@ -188,6 +188,7 @@ An incorrect ID length causes a delegate error.
 | `ctx.context_updated(data)` | Emit a context update |
 | `ctx.send_delegate(key, data)` | Send to a 64-byte delegate key |
 | `ctx.ask(12, b"Choose", b"yes", b"no")` | Request input with a 32-bit unsigned ID, UTF-8 prompt and optional answers |
+| `ctx.ask_json(7, data, b"yes")` | Request input with a JSON value and optional answers |
 | `ctx.get_contract(id)` | Request state through the node |
 | `ctx.put_contract(code, params, state)` | Publish a contract |
 | `ctx.update_contract(id, state)` | Send a complete state |
@@ -240,3 +241,30 @@ For a network-mode test, set `FREENET_TEST_URL` to the WebSocket URL
 of a disposable node in an isolated loopback network. Run
 `python -m tests.live_delegate_events`. This test publishes contracts,
 updates their state and registers and removes test delegates.
+
+## Send a structured prompt
+
+Use `ctx.ask_json` in a four-argument delegate on any Python backend.
+Pass an unsigned 32-bit request ID, UTF-8 bytes for one JSON value
+and zero or more possible answers as raw bytes.
+
+```python
+def process(data, params, ctx, event):
+    if event == b"application":
+        ctx.ask_json(7, b'{"title":"Approve","amount":42}', b"yes", b"no")
+        return None
+    if event == b"user":
+        number = ctx.request_id()
+        if number == 7:
+            return data
+    return None
+```
+
+The delegate parses objects, arrays, numbers, strings, booleans and
+`null` with Rust's `serde_json`. The client can read the resulting value
+with `json.loads(prompt.message)`. Spacing and key order can change.
+Use `ctx.ask` to send plain text, including text that looks like JSON.
+
+Invalid UTF-8, malformed JSON or an ID outside the allowed range causes
+the call to fail. PocketPy can catch the host call's `RuntimeError`.
+An unhandled error rejects the batch. Core controls prompt delivery.
