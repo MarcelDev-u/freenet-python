@@ -53,6 +53,30 @@ asyncio.run(main())
 - Use the session methods to close a connection. The codec functions
   only produce bytes.
 
+## Send a complete FlatBuffers reply
+
+A test server can use `freenet.responses` with a `wire.Response`.
+Include the 32-byte code hash when the response has a contract key.
+A GET with code must also have matching parameters and an instance ID.
+
+```python
+from freenet import responses, wire
+
+code = b"example"
+value = wire.Response("get", wire.contract_id(code), b"state",
+                      code_hash=wire.code_hash(code))
+frame = responses.encode(value)
+assert wire.decode(frame).data == b"state"
+```
+
+Pass a `ContractNotFound` exception for a missing ID. For a rejected
+subscription use `bincode.SubscribeResponse` with `subscribed=False`.
+A `DelegateResponse` can carry application messages, user prompts and
+context changes. Handle internal delegate actions before encoding.
+Native query reports and stream headers have no FlatBuffers equivalent.
+Use `responses.error(message)` for a public text error. Only include
+text that the client may read.
+
 ## Raw requests and streaming
 
 - `await session.send(request, encode=encoder)` calls `encoder(request)`.
