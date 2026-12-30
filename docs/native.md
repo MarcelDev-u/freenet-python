@@ -195,3 +195,28 @@ grant permissions. The application message path accepts application
 data and user answers. A host must check the caller before dispatch.
 Treat tokens and message contents as private. Repeated table references
 share an expansion budget of twice the frame length for each collection.
+
+## Inspect complete replies
+
+Use `responses.decode(frame)` for a FlatBuffers host reply when you
+need its reported code hash or a negative subscription acknowledgment.
+It returns the same response types as `bincode.decode`. For normal node
+requests, `wire.decode` treats a rejected subscription as an error.
+
+```python
+from freenet import responses
+
+def read_reply(frame):
+    reply = responses.decode(frame)
+    if reply.kind == "put":
+        return responses.unwrap_put(reply)
+    if reply.kind == "get":
+        return responses.unwrap_get(reply)
+```
+
+A PUT needs both the instance ID and code hash for a full contract key.
+A GET returns state bytes and either a `WrappedContract` or `None`.
+When code is present the decoder checks its hash and instance ID.
+Without code the reported hash is metadata from the sender.
+Check a decoded client request with `isinstance(request, requests.Disconnect)`
+to distinguish a disconnect without a cause from another request.
