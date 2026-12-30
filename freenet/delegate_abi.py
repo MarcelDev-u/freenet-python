@@ -324,7 +324,10 @@ class _Frame(bincode._Reply):
                 return NodeStarted(self.optional(self.u64))
         raise ProtocolError("Unknown delegate event")
 
-    def read_put(self) -> PutContractRequest:
+    def put_fields(
+        self,
+    ) -> tuple[bytes, bytes, bytes, dict[bytes, bytes | None]]:
+        """Read fields shared by native and delegate PUT requests."""
         if self.u32() or self.u32():
             raise ProtocolError("Unsupported contract version")
         code, digest, params = self.blob(), self.key(), self.blob()
@@ -339,8 +342,7 @@ class _Frame(bincode._Reply):
             if key in related:
                 raise ProtocolError("Duplicate related contract ID")
             related[key] = value
-        return PutContractRequest(code, state, params, related,
-                                  self.context(), self.flag())
+        return code, state, params, related
 
     def outbound(self) -> Outbound:
         tag = self.u32()
@@ -355,7 +357,8 @@ class _Frame(bincode._Reply):
             return ContractRequest(_REQUESTS[tag], self.key(), self.context(),
                                    self.flag())
         if tag == 4:
-            return self.read_put()
+            return PutContractRequest(*self.put_fields(), self.context(),
+                                      self.flag())
         if tag == 5:
             key, change = self.key(), self.u32()
             if change > 5:

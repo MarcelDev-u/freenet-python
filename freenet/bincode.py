@@ -1,22 +1,27 @@
-"""Encode native client requests and decode complete freenet-stdlib replies."""
+"""Native bincode 1 frames for freenet-stdlib."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from struct import pack
 
-from . import wire
+from . import _native_responses, wire
 from .delegates import (
     ApplicationMessage, ContextUpdated, DelegateKey, DelegateResponse,
     Inbound, Outbound, RequestUserInput, UserInputResponse,
 )
-from .errors import _read_error
+from .errors import NativeError, _read_error, encode_error as _encode_error
 from .node import Diagnostics, _Reader
+from .requests import ClientRequest
 from .reports import (
     NeighborHostingInfo, NetworkDebug, NodeDiagnosticsResponse, Peer,
 )
 from .wire import (
     ContractNotFound, Key, ProtocolError, Response, decode_key,
 )
+
+
+DelegateReply = _native_responses.DelegateReply
+encode_response = _native_responses.encode_response
 
 
 def _size(data: bytes) -> bytes:
@@ -244,6 +249,11 @@ class _Reply(_Reader):
         raise ProtocolError("Expected a delegate message for an application")
 
 
+def encode_error(error: NativeError) -> bytes:
+    """Write Result::Err with all details, including any secret identifier."""
+    return _encode_error(error)
+
+
 def decode(frame: bytes) -> Response | QueryResponse:
     """Read one complete native result after NativeSession joins its chunks."""
     reader = _Reply(frame)
@@ -272,3 +282,10 @@ def decode(frame: bytes) -> Response | QueryResponse:
     if reader.data:
         raise ProtocolError("Unexpected bytes after the reply")
     return response
+
+
+def decode_request(frame: bytes) -> ClientRequest:
+    """Read one native client request, including a stream chunk."""
+    from ._native_requests import decode_request as read
+
+    return read(frame)

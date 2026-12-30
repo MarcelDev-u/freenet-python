@@ -67,7 +67,7 @@ class _Reader:
 
     def take(self, n):
         if n > len(self.data):
-            raise ProtocolError("Incomplete native response")
+            raise ProtocolError("Incomplete native frame")
         value, self.data = self.data[:n], self.data[n:]
         return value
 

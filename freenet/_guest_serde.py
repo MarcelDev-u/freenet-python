@@ -248,10 +248,12 @@ class _Buffer:
 
 class BincodeEncoder:
     def __init__(self, schema, max_bytes=67108864, max_items=1000000,
-                 max_depth=64):
+                 max_depth=64, compatibility="strict"):
         for limit in (max_bytes, max_items, max_depth):
             _check(type(limit) is int and limit >= 0)
         _check(1 <= max_depth <= 128)
+        _check(compatibility in ("strict", "rust"))
+        self.rust = compatibility == "rust"
         self.schema = schema
         self.max_depth = max_depth
         self.max_bytes = max_bytes
@@ -261,7 +263,7 @@ class BincodeEncoder:
         _check(type(data) is bytes and len(data) <= self.max_bytes)
         reader = _Buffer(self, data)
         result = reader.transfer(self.schema, None, self.max_depth)
-        _check(reader.pos == len(data))
+        _check(self.rust or reader.pos == len(data))
         return result
 
     def encode(self, value):
@@ -325,16 +327,16 @@ class JsonEncoder(BincodeEncoder):
         from freenet._json_codec import Transfer
         from freenet._guest_json import Reader
         _check(type(data) is bytes and len(data) <= self.max_bytes)
-        reader = Reader(data)
+        reader = Reader(data, self.rust)
         tree = reader.read(128)
         _check(reader.peek() == -1)
-        return Transfer(False, self.max_items).visit(
+        return Transfer(False, self.max_items, self.rust).visit(
             self.schema, tree, self.max_depth)
 
     def encode(self, value):
         from freenet._json_codec import Transfer
         from freenet._guest_json import dump
-        tree = Transfer(True, self.max_items).visit(
+        tree = Transfer(True, self.max_items, self.rust).visit(
             self.schema, value, self.max_depth)
         data = dump(tree).encode()
         _check(len(data) <= self.max_bytes)
