@@ -41,6 +41,13 @@ int fp_call(const char *fn, int n, int flag, const unsigned char **out) {
     py_Ref f=py_getglobal(py_name(fn));
     if (!f || !py_call(f,n,py_r0())) return -1;
     py_Ref ret=py_retval();
+    if (py_istype(ret, tp_tuple) && py_tuple_len(ret) == 1) {
+        py_Ref error = py_tuple_getitem(ret, 0);
+        if (!py_istype(error, tp_bytes)) return -1;
+        int n;
+        *out = py_tobytes(error, &n);
+        return -2 - n;
+    }
     if (flag) return py_isbool(ret) ? (int)py_tobool(ret) : -1;
     if (!py_istype(ret,tp_bytes)) return -1;
     int size;
@@ -106,6 +113,9 @@ def _bridge(source: str, root: Path) -> str:
     tree = ast.parse(source)
     if _batch.enabled(tree):
         tree.body.extend(ast.parse(_batch.SHIM).body)
+    if any(isinstance(fn, ast.FunctionDef) and fn.name == "validate"
+           for fn in tree.body):
+        tree.body.append(ast.parse("import freenet.guest").body[0])
     modules = _freeze.sources(tree, root)
     cases = []
     for name, (body, package) in sorted(modules.items()):
@@ -143,6 +153,20 @@ def _entry(fn: ast.FunctionDef, inputs: tuple[str, ...]) -> str:
         if n < 0 || ptr.is_null() { return None; }
         Some(std::slice::from_raw_parts(ptr, n as usize).to_vec())""")
     setup = "\n        ".join(args)
+    failure = "" if fn.name == "process" else """
+        if n < -2 && !ptr.is_null() {
+            let raw = std::slice::from_raw_parts(ptr, (-2 - n) as usize);
+            let text = std::str::from_utf8(&raw[1..]).ok()?.to_owned();
+            return reject(match raw[0] {
+                0 => ContractError::Deser(text),
+                1 => ContractError::InvalidUpdate,
+                2 => ContractError::InvalidUpdateWithInfo { reason: text },
+                3 => ContractError::InvalidState,
+                4 => ContractError::InvalidDelta,
+                5 => ContractError::Other(text),
+                _ => return None,
+            });
+        }"""
     return f"""
 fn {symbol}({', '.join(signature)}) -> Option<{result}> {{
     // The VM copies each input. Copy the result before the next VM reset.
@@ -152,6 +176,7 @@ fn {symbol}({', '.join(signature)}) -> Option<{result}> {{
         let mut ptr = std::ptr::null();
         let n = fp_call(b"{target}\\0".as_ptr(), {len(args)},
                         {int(predicate)}, &mut ptr);
+        {failure}
         {extract}
     }}
 }}
@@ -187,6 +212,12 @@ def translate(source: str, kind: str) -> str:
     else:
         wrapper = _hooks.DELEGATE
     shim = f'r#"{_batch.SHIM}"#, ' if batch else ""
+    if kind == "contract":
+        setup = "\nfrom freenet.guest import _protect as _sdk_protect\n"
+        for name in found:
+            target = "_sdk_batch" if name == "update_batch" else name
+            setup += f"{target} = _sdk_protect({target})\n"
+        shim += f'r#"{setup}"#, '
     runtime = _RUNTIME + (
         f'static SRC: &str = concat!(include_str!("../{kind}.py"), '
         f'{shim}"\\0");\n')

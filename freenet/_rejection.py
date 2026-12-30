@@ -26,3 +26,27 @@ def rust(stmt: ast.Raise) -> str:
     if name == "InvalidUpdate":
         return f"ContractError::InvalidUpdateWithInfo {{ reason: {reason} }}"
     return f"ContractError::{name}({reason})"
+
+
+def imports(tree: ast.Module, kind: str) -> ast.Module:
+    if kind == "contract":
+        tree.body = [node for node in tree.body if not (
+            isinstance(node, ast.ImportFrom) and not node.level
+            and node.module == "freenet.guest"
+            and all(a.name in NAMES and not a.asname for a in node.names))]
+    return tree
+
+
+def guards(fn: ast.FunctionDef):
+    """Separate leading rejections from the normal return path."""
+    while fn.body:
+        stmt = fn.body[0]
+        if isinstance(stmt, ast.Raise) and len(fn.body) == 1:
+            yield None, rust(stmt)
+            return
+        if (not isinstance(stmt, ast.If) or stmt.orelse
+                or len(stmt.body) != 1 or not isinstance(stmt.body[0],
+                                                         ast.Raise)):
+            break
+        yield stmt.test, rust(stmt.body[0])
+        fn.body.pop(0)

@@ -6,6 +6,7 @@ import ast
 from pathlib import Path
 from typing import NoReturn
 
+from . import _rejection
 from . import _delegate_host, _hooks, _imports, wasm
 
 
@@ -143,6 +144,13 @@ class _Function:
         rust = "bool" if output == "bool" else "Vec<u8>"
         name = "process_message" if fn.name == "process" else fn.name
         lines = [f"fn {name}({', '.join(signature)}) -> Option<{rust}> {{"]
+        if fn.name != "process":
+            for test, error in _rejection.guards(fn):
+                if test is None:
+                    lines.extend([f"    reject({error})", "}"])
+                    return "\n".join(lines)
+                check = self._expect(test, "bool")
+                lines.append(f"    if {check} {{ return reject({error}); }}")
         for i, stmt in enumerate(fn.body[:-1]):
             if (not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1
                     or not isinstance(stmt.targets[0], ast.Name)):
@@ -191,7 +199,7 @@ def translate(source: str, kind: str = "contract", *,
         raise ValueError("Select contract or delegate")
     if len(source) > 65536:
         raise ValueError("Source exceeds 65536 characters")
-    tree = _imports.resolve(ast.parse(source), root)
+    tree = _imports.resolve(_rejection.imports(ast.parse(source), kind), root)
     if sum(1 for _ in ast.walk(tree)) > 1024:
         raise ValueError("Source exceeds 1024 syntax nodes")
     if kind == "delegate":
