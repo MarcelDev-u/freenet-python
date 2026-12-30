@@ -92,7 +92,7 @@ class _Lower(ast.NodeTransformer):
         return node
 
     def visit_Call(self, node):
-        if _name(node.func) == "BincodeEncoder":
+        if _name(node.func) in ("BincodeEncoder", "JsonEncoder"):
             if node.args:
                 plan = _schema(node.args[0], self.units)
                 node.args[0] = ast.parse(plan, mode="eval").body
@@ -131,7 +131,8 @@ class _Lower(ast.NodeTransformer):
 def lower(source: str, shared: bool = False) -> str:
     """Generate field metadata without importing the user's module."""
     markers: tuple[str, ...] = (
-        "BincodeEncoder", "freenet.serde", "from freenet import serde",
+        "BincodeEncoder", "JsonEncoder",
+        "freenet.serde", "from freenet import serde",
     )
     if shared:
         markers += ("dataclass", "Enum")

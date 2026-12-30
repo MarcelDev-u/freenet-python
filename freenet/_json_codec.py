@@ -1,0 +1,116 @@
+"""Check the same JSON values on CPython and PocketPy."""
+
+from freenet.serde import Some, _json_float, _json_int, _json_plan
+
+
+def _check(ok):
+    if not ok:
+        raise ValueError("Invalid typed JSON value or limit")
+
+
+class Transfer:
+    def __init__(self, write, items):
+        self.write = write
+        self.remaining = items
+
+    def reserve(self, count):
+        self.remaining -= count
+        _check(self.remaining >= 0)
+
+    def visit(self, schema, value, depth):
+        _check(depth > 0)
+        plan = _json_plan(schema)
+        kind = plan[0]
+        write = self.write
+
+        def child(spec, data):
+            return self.visit(spec, data, depth - 1)
+
+        if kind in ("option", "wrapped"):
+            if value is None:
+                return None
+            if write and kind == "wrapped":
+                _check(type(value) is Some)
+                value = value.value
+            item = child(plan[1], value)
+            _check(item is not None)
+            if not write and kind == "wrapped":
+                return Some(item)
+            return item
+        if kind == "unit":
+            _check(value is None)
+            return None
+        if kind == "bool":
+            _check(type(value) is bool)
+            return value
+        if kind == "int":
+            return _json_int(value, plan[1], plan[2])
+        if kind == "float":
+            return _json_float(value, plan[1], write)
+        if kind in ("str", "char"):
+            _check(type(value) is str)
+            _check(kind == "str" or len(value) == 1)
+            return value
+        if kind == "enum":
+            for member in plan[1]:
+                if write and member is value:
+                    return member.name
+                if not write and type(value) is str and member.name == value:
+                    return member
+            raise ValueError("Unknown JSON enum member")
+        if kind == "variants":
+            for variant in plan[1]:
+                record = _json_plan(variant)
+                name = record[2].__name__
+                if write and type(value) is record[2]:
+                    if not record[1]:
+                        return name
+                    return {name: child(variant, value)}
+                if not write and not record[1] and value == name:
+                    return record[2]()
+                if (not write and record[1] and type(value) is dict
+                        and len(value) == 1 and name in value):
+                    return child(variant, value[name])
+            raise ValueError("Unknown JSON variant")
+        if kind == "record":
+            result = {}
+            if write:
+                _check(type(value) is plan[2])
+            else:
+                _check(type(value) is dict)
+            for name, spec in plan[1]:
+                if write:
+                    item = getattr(value, name)
+                elif name in value:
+                    item = value[name]
+                else:
+                    _check(_json_plan(spec)[0] in ("option", "wrapped"))
+                    item = None
+                result[name] = child(spec, item)
+            if write:
+                return result
+            return plan[3](result)
+        if kind == "map":
+            _check(type(value) is dict)
+            _check(_json_plan(plan[1])[0] in ("str", "char"))
+            self.reserve(len(value))
+            result = {}
+            for key, item in value.items():
+                result[child(plan[1], key)] = child(plan[2], item)
+            return result
+        if kind == "bytes":
+            _check(type(value) is (bytes if write else list))
+            self.reserve(len(value))
+            _check(plan[1] is None or len(value) == plan[1])
+            if write:
+                return list(value)
+            return bytes([_json_int(x, 1, False) for x in value])
+        if kind == "tuple":
+            _check(type(value) is (tuple if write else list))
+            _check(len(value) == len(plan[1]))
+            items = [child(t, value[i]) for i, t in enumerate(plan[1])]
+            return items if write else tuple(items)
+        _check(kind == "list" and type(value) is list)
+        self.reserve(len(value))
+        _check(plan[2] is None or len(value) == plan[2])
+        return [child(plan[1], item) for item in value]
