@@ -1,6 +1,7 @@
 """Python client for Freenet."""
 
 from .api import Client, Codec, Contract, DeltaError, JSON, RAW, TEXT
+from .serde import BincodeEncoder
 from .native import NativeSession, NativeStream
 from .streaming import StreamHeader
 from .subscriptions import Subscription
@@ -17,6 +18,7 @@ from .wire import (
 )
 
 __all__ = [
+    "BincodeEncoder",
     "NativeSession", "NativeStream", "StreamHeader",
     "ApplicationMessage", "ContextUpdated", "Delegate", "DelegateKey",
     "DelegateResponse", "RequestUserInput", "UserInputResponse",

@@ -121,3 +121,5 @@ async def receive(session):
 To check a large GET on a disposable local node, set `FREENET_TEST_URL`
 to its WebSocket endpoint. Run `python -m tests.live_streaming` with
 the Rust WASM tools installed.
+
+Use [custom bincode schemas](bincode.md) for application data.
