@@ -51,6 +51,11 @@ class Tree:
     children: list["Tree"]
 
 
+@dataclass
+class Forest:
+    roots: list["Tree"]
+
+
 SAMPLE = Record(2**128 - 1, Status.READY, "Żółć", "🛰", (0.25, -5.75),
                 [True, False, False], b"rust", {"a": None, "b": -9},
                 [Reset(), Changed(-(2**127), bytes([0, 255]))])
@@ -116,6 +121,11 @@ class SchemaTests(unittest.TestCase):
                         codec.encode(n)
                 with self.assertRaises(TypeError):
                     codec.encode(True)
+
+    def test_forward_reference(self):
+        codec = s.BincodeEncoder(Forest)
+        value = Forest([Tree([Tree([])])])
+        self.assertEqual(codec.decode(codec.encode(value)), value)
 
     def test_limits(self):
         for schema in (list[type(None)], bytes, dict[str, s.U8]):

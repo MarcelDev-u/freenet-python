@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
 from struct import Struct
+import sys
 from types import NoneType, UnionType
 from typing import (
     Annotated, Any, Generic, TypeVar, Union, get_args, get_origin,
@@ -54,12 +55,18 @@ class _Plan:
         self.data = data
 
 
-def _plan(schema: Any, records: dict[type, _Plan]) -> _Plan:
+def _plan(schema: Any, records: dict[type, _Plan],
+          owner: type | None = None) -> _Plan:
+    # Python 3.10 can leave a quoted name inside list["Record"].
+    if isinstance(schema, str) and owner is not None:
+        namespace = vars(sys.modules[owner.__module__])
+        schema = owner if schema == owner.__name__ else namespace.get(
+            schema, schema)
     origin = get_origin(schema)
     args = get_args(schema)
 
     def child(t):
-        return _plan(t, records)
+        return _plan(t, records, owner)
 
     if origin is Annotated and len(args) == 2:
         base, tag = args
@@ -100,6 +107,7 @@ def _plan(schema: Any, records: dict[type, _Plan]) -> _Plan:
         if schema in records:
             return records[schema]
         plan = records[schema] = _Plan("record")
+        owner = schema
         hints = get_type_hints(schema, include_extras=True)
         if not all(f.init for f in fields(schema)):
             raise TypeError("All dataclass fields must use init=True")
