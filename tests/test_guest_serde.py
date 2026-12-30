@@ -17,11 +17,14 @@ from tests.test_serde import SAMPLE, rust_exchange
 
 DELEGATE = """
 from serde_record import CODEC
+from freenet.serde import Some
 
 
 def process(message):
     try:
         record = CODEC.decode(message)
+        if record.options[1:] != [Some(None), Some(Some(7))]:
+            return b"wrong option"
         record.flags[1] = True
         return CODEC.encode(record)
     except ValueError:
@@ -75,6 +78,26 @@ def process(module, payload):
 
 
 class GuestCodecTests(unittest.TestCase):
+    def test_nested_annotations(self):
+        for schema in ("Optional[Optional[U8]]", "(U8 | None) | None",
+                       "Optional[U8 | None]", "Option[U8] | None",
+                       "Optional[type(None)]", "type(None) | None",
+                       "Option[Optional[type(None)]]",
+                       "list[Optional[Option[U8]]]"):
+            with self.subTest(schema=schema), self.assertRaisesRegex(
+                    ValueError, "Use Option"):
+                _serde_build.lower(f"codec = BincodeEncoder({schema})")
+
+    def test_option_aliases(self):
+        with self.assertRaisesRegex(ValueError, "Use Option"):
+            _serde_build.lower(
+                "Unit = type(None)\nBincodeEncoder(schema=Unit | None)")
+        for source in ("from typing import Optional as Option",
+                       "from freenet.serde import Option as Optional"):
+            with self.assertRaisesRegex(ValueError, "without aliases"):
+                _serde_build.lower(
+                    source + "\ncodec = BincodeEncoder(Option[U8])")
+
     def test_schema(self):
         with self.assertRaisesRegex(ValueError, "numeric width"):
             _serde_build.lower("codec = BincodeEncoder(list[int])")
@@ -132,6 +155,8 @@ def process(message):
             expected = pack("<IBQ", 0, 1, len(changed)) + changed + bytes(8)
             self.assertEqual(update(original), expected)
             bad = original[:28] + b"\xff" + original[29:]
-            for frame in (bad, original[:-1], original + b"x"):
+            for frame in (bad, original[:-1], original + b"x",
+                          original[:-3] + bytes([2, 1, 7]),
+                          original[:-2] + bytes([2, 7])):
                 self.assertEqual(process(delegate, frame), b"rejected")
                 self.assertEqual(update(frame)[:4], pack("<I", 1))

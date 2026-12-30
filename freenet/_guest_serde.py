@@ -15,6 +15,18 @@ F32 = ("float", 4)
 F64 = ("float", 8)
 Char = ("char",)
 Fixed = Variants = None
+Option = None
+
+
+class Some:
+    def __init__(self, value):
+        self.value = value
+
+    def __eq__(self, other):
+        return type(other) is Some and self.value == other.value
+
+    def __ne__(self, other):
+        return not self == other
 
 
 def _check(condition):
@@ -118,7 +130,9 @@ class _Buffer:
                 self.emit(convert(value, plan[1]))
                 return value
             return convert(self.take(plan[1]), plan[1])
-        if kind == "bool" or kind == "option":
+        if kind in ("bool", "option", "wrapped"):
+            if kind == "option":
+                _check(plan[1] is not type(None))
             if kind == "bool":
                 _check(not write or type(value) is bool)
                 bit = 1 if value else 0
@@ -128,9 +142,13 @@ class _Buffer:
             _check(tag <= 1)
             if kind == "bool":
                 return tag == 1
-            if tag:
-                return self.transfer(plan[1], value, depth - 1)
-            return None
+            if not tag:
+                return None
+            if write and kind == "wrapped":
+                _check(type(value) is Some)
+                value = value.value
+            item = self.transfer(plan[1], value, depth - 1)
+            return Some(item) if not write and kind == "wrapped" else item
         if kind in ("bytes", "str", "char"):
             if write:
                 _check(type(value) is (bytes if kind == "bytes" else str))

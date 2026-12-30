@@ -27,6 +27,7 @@ struct Record {
     id: [u8; 4],
     index: BTreeMap<String, Option<i32>>,
     events: Vec<Event>,
+    options: Vec<Option<Option<u8>>>,
 }
 
 fn main() {
@@ -39,6 +40,7 @@ fn main() {
         flags: [true, false, false],
         id: *b"rust",
         index: BTreeMap::from([("a".into(), None), ("b".into(), Some(-9))]),
+        options: vec![None, Some(None), Some(Some(7))],
         events: vec![
             Event::Reset,
             Event::Changed {
