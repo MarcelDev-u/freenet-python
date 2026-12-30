@@ -65,17 +65,59 @@ asyncio.run(main())
   a serialized client error. It does not pass the error to the decoder.
 - Iterate over `session.recv_stream()` to read one result in parts.
   A short result also works. The session checks the result prefix before
-  it yields data. A large error must fit in memory. Keep one reader per
-  session. The caller must match responses to requests and check their keys.
+  it yields data. A large error must fit in memory. Use one reader for
+  this method. The caller must match responses to requests and check their keys.
 - Use `await session.disconnect("done")` to send a reason of up to 123
   UTF-8 bytes. Normal context exit calls `await session.close()`.
 
 The session accepts `url`, `token`, `timeout`, and `max_size`. The timeout
 applies to each receive operation and to the transmission of one request.
-The response limit applies to the complete serialized result. Chunks must
-arrive in order without messages from another stream between them.
+The session accepts chunks from several replies on one socket. The
+chunks for each stream ID must arrive in order. The SDK delivers
+replies in the order of their first frame.
 
-Use `contextlib.aclosing(session.recv_stream())` if you stop a read early.
-An incomplete read, cancellation during a transfer, or a stream error
-closes the connection. Discard partial output. Do not retry a write until
-you check its effect. Use a new session to reconnect.
+## Read independent replies
+
+Call `await session.next_stream()` to get a `NativeStream` after the
+first frame. A short reply also gets a handle. Claim one reply at a
+time. Each handle can have its own reader. No background task reads
+the socket.
+
+```python
+from contextlib import aclosing
+
+
+async def receive(session):
+    async with aclosing(await session.next_stream()) as stream:
+        if stream.header is not None:
+            print(stream.stream_id, stream.total_bytes, stream.header.content)
+        return await stream.assemble()
+```
+
+- The header is a `StreamHeader` or `None`. For a GET, `content` is
+  `"get"`. The header gives the instance ID in `key`, the `code_hash`
+  and the `includes_contract` flag. For `"raw"`, those fields are
+  `None`. The byte count includes the result tags and other framing
+  inside the serialized reply. It excludes the WebSocket envelopes.
+- Without a header, `total_bytes` is `None`. A chunk still supplies a
+  `stream_id`. An unchunked reply has no stream ID.
+- Use `async for part in stream` to read bytes in order. The SDK checks
+  the GET header against the reply as the bytes arrive. Treat the
+  metadata and partial data as provisional until the read finishes.
+  `assemble()` returns all remaining bytes. Decode a complete reply
+  with `bincode.decode`. A valid client error raises a typed exception
+  when you read the handle. Other replies remain available.
+- Consume each handle promptly. The session can hold eight unfinished
+  or unread replies. The `max_size` limit applies to each reply and to
+  the total payload bytes in the receive queue. Each stream has at most
+  256 chunks of up to 256 KiB each. Buffers for assembled replies and
+  errors require additional memory.
+- Use `aclosing` with a handle or with `session.recv_stream()`. Closing
+  an unfinished handle, cancelling a transfer, a timeout, invalid framing
+  or exceeding a limit closes the session and invalidates all handles.
+  Discard partial output. Check the effect of a write before you retry.
+  Use a new session to reconnect.
+
+To check a large GET on a disposable local node, set `FREENET_TEST_URL`
+to its WebSocket endpoint. Run `python -m tests.live_streaming` with
+the Rust WASM tools installed.

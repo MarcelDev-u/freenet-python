@@ -1,52 +1,155 @@
-"""Receive a native response on a dedicated, ordered WebSocket."""
+"""Route native responses by stream ID on one WebSocket."""
 
-from struct import unpack
+from __future__ import annotations
 
-from .wire import ProtocolError
+from collections import deque
+from dataclasses import dataclass, field
+from struct import unpack_from
+from typing import Literal
+
+from .wire import CHUNK_SIZE, MAX_CHUNKS, ProtocolError
+
+
+@dataclass(frozen=True)
+class StreamHeader:
+    """Describe the serialized result that follows a native header."""
+
+    stream_id: int
+    total_bytes: int
+    content: Literal["get", "raw"]
+    key: bytes | None = None
+    code_hash: bytes | None = None
+    includes_contract: bool | None = None
+
+
+def _header(frame: bytes, limit: int) -> StreamHeader:
+    if len(frame) < 24:
+        raise ProtocolError("Incomplete native stream header")
+    number, size, kind = unpack_from("<IQI", frame, 8)
+    if not 8 <= size <= limit:
+        raise ProtocolError("Invalid native stream size")
+    if kind == 1 and len(frame) == 24:
+        return StreamHeader(number, size, "raw")
+    if kind or len(frame) != 89 or frame[88] > 1 or size < 85:
+        raise ProtocolError("Invalid GET stream header")
+    return StreamHeader(number, size, "get", frame[24:56], frame[56:88],
+                        bool(frame[88]))
+
+
+@dataclass(eq=False)
+class _Reply:
+    stream_id: int | None
+    header: StreamHeader | None = None
+    parts: deque[bytes] = field(default_factory=deque)
+    index: int = 0
+    count: int | None = None
+    received: int = 0
+
+    @property
+    def complete(self) -> bool:
+        return self.stream_id is None or self.index == self.count
+
+    def append(self, index: int, total: int, data: bytes, limit: int) -> None:
+        if (index != self.index or not index < total <= MAX_CHUNKS
+                or self.count not in (None, total)
+                or not 0 < len(data) <= CHUNK_SIZE):
+            raise ProtocolError("Invalid native chunk")
+        end = self.received + len(data)
+        if end > limit:
+            raise ProtocolError("Native response exceeds the limit")
+        if self.header:
+            size = self.header.total_bytes
+            if end > size or (index + 1 == total) != (end == size):
+                raise ProtocolError("Incorrect stream length")
+            if self.header.content == "get" and self.received < 77:
+                # The GET result starts with three zero tags and a key.
+                expected = (bytes(12) + (self.header.key or b"")
+                            + (self.header.code_hash or b"")
+                            + bytes([bool(self.header.includes_contract)]))
+                if not data.startswith(expected[self.received:end]):
+                    raise ProtocolError("GET metadata differs from response")
+        self.count = total
+        self.index += 1
+        self.received = end
+        self.parts.append(data)
+
+
+class _Inbox:
+    """Keep replies in arrival order. Only one task can add frames."""
+
+    def __init__(self, limit: int, capacity: int = 8):
+        self.limit = limit
+        self.capacity = capacity
+        self.waiting: deque[_Reply] = deque()
+        self.active: set[_Reply] = set()
+        self.buffered = 0
+
+    def clear(self) -> None:
+        for reply in self.active:
+            reply.parts.clear()
+        self.active.clear()
+        self.waiting.clear()
+        self.buffered = 0
+
+    def _new(self, reply: _Reply) -> None:
+        if len(self.active) >= self.capacity:
+            raise ProtocolError("Too many pending native responses")
+        self.active.add(reply)
+        self.waiting.append(reply)
+
+    def push(self, frame: bytes | str) -> None:
+        if not isinstance(frame, bytes) or len(frame) < 8:
+            raise ProtocolError("Invalid native frame")
+        result, tag = unpack_from("<II", frame)
+        if result or tag not in (4, 5):
+            if len(frame) > self.limit:
+                raise ProtocolError("Native response exceeds the limit")
+            self._new(_Reply(None, parts=deque([frame])))
+            self.buffered += len(frame)
+        else:
+            if len(frame) < 12:
+                raise ProtocolError("Missing native stream ID")
+            number, = unpack_from("<I", frame, 8)
+            reply = next((r for r in self.active if r.stream_id == number),
+                         None)
+            limit = min(self.limit, CHUNK_SIZE * MAX_CHUNKS)
+            if tag == 5:
+                if reply is not None:
+                    raise ProtocolError("Duplicate stream header")
+                self._new(_Reply(number, _header(frame, limit)))
+                return
+            if len(frame) < 28:
+                raise ProtocolError("Incomplete chunk")
+            index, count, size = unpack_from("<IIQ", frame, 12)
+            if size != len(frame) - 28:
+                raise ProtocolError("Incorrect native chunk size")
+            if reply is None:
+                reply = _Reply(number)
+                self._new(reply)
+            reply.append(index, count, frame[28:], limit)
+            self.buffered += size
+        if self.buffered > self.limit:
+            raise ProtocolError("Native receive buffer is full")
+
+    def pop(self, reply: _Reply) -> bytes:
+        part = reply.parts.popleft()
+        self.buffered -= len(part)
+        return part
 
 
 async def payloads(receive, limit, key=None, *, raw=False):
-    """Yield the serialized response, with or without a stream header."""
-    stream_id = count = size = None
-    index = received = 0
+    """Read one response from a dedicated socket."""
+    inbox = _Inbox(limit, capacity=1)
+    inbox.push(await receive())
+    reply = inbox.waiting.popleft()
+    header = reply.header
+    if not raw and header and header.content == "get":
+        if header.key != key or header.includes_contract:
+            raise ProtocolError("Unexpected GET stream metadata")
     while True:
-        frame = await receive()
-        if not isinstance(frame, bytes) or len(frame) < 8:
-            raise ProtocolError("Invalid native frame")
-        result, tag = unpack("<II", frame[:8])
-        if not result and tag == 5:
-            if stream_id is not None or len(frame) < 24:
-                raise ProtocolError("Invalid stream header")
-            stream_id, size, kind = unpack("<IQI", frame[8:24])
-            if not 0 < size <= limit or (kind, len(frame)) not in (
-                    (0, 89), (1, 24)):
-                raise ProtocolError("Invalid stream size or content")
-            if kind == 0:
-                wrong = frame[24:56] != key or frame[88] != 0
-                if frame[88] > 1 or (not raw and wrong):
-                    raise ProtocolError("Unexpected GET stream metadata")
-            continue
-        if result or tag != 4:
-            if stream_id is not None or len(frame) > limit:
-                raise ProtocolError("Unexpected response during stream")
-            yield frame
+        if reply.parts:
+            yield inbox.pop(reply)
+        elif reply.complete:
             return
-        if len(frame) < 28:
-            raise ProtocolError("Incomplete chunk")
-        current, number, total, length = unpack("<IIIQ", frame[8:28])
-        if stream_id is None:
-            stream_id = current
-        if count is None:
-            count = total
-        received += length
-        if (number != index or current != stream_id or count != total
-                or not 0 < total <= 256 or length != len(frame) - 28
-                or not length or received > limit):
-            raise ProtocolError("Invalid native chunk")
-        index += 1
-        if size is not None and (received > size or
-                                 (index == count) != (received == size)):
-            raise ProtocolError("Incorrect stream length")
-        yield frame[28:]
-        if index == count:
-            return
+        else:
+            inbox.push(await receive())
