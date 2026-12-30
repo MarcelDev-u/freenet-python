@@ -6,7 +6,7 @@ from pathlib import Path
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from tests import live_browser as runner
 
@@ -16,6 +16,14 @@ class BrowserRunner(unittest.IsolatedAsyncioTestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+    @patch("tests.live_browser.wasm.build")
+    def test_shared_build_cache(self, build):
+        runner.build_fixture(self.root, "delegate", runner.DELEGATE)
+        project = self.root / "delegate"
+        build.assert_called_once_with(project)
+        self.assertIn('name = "browser_delegate"',
+                      (project / "Cargo.toml").read_text())
 
     def test_isolated_node(self):
         command = runner.node_command("freenet", self.root, 12345)

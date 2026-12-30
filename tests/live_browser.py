@@ -195,12 +195,20 @@ async def wait_result(browser, status):
         await asyncio.sleep(.5)
 
 
+def build_fixture(tmp, kind, source):
+    path = wasm.create(tmp / kind, kind, backend="static", source=source)
+    # Other tests can compile different fixtures in the same Cargo target.
+    manifest = path / "Cargo.toml"
+    text = manifest.read_text(encoding="utf-8")
+    text = text.replace(f'name = "sdk_{kind}"', f'name = "browser_{kind}"')
+    manifest.write_text(text, encoding="utf-8")
+    return wasm.build(path)
+
+
 async def run(args, tmp):
     files = list(assets(args.assets, args.wheel))
-    contract = wasm.build(wasm.create(tmp / "contract", backend="static",
-                                      source=CONTRACT))
-    delegate = wasm.build(wasm.create(tmp / "delegate", "delegate",
-                                      backend="static", source=DELEGATE))
+    contract = build_fixture(tmp, "contract", CONTRACT)
+    delegate = build_fixture(tmp, "delegate", DELEGATE)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
