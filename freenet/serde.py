@@ -333,6 +333,12 @@ class BincodeEncoder(Generic[T]):
         return value
 
 
+def positional(record: type[T]) -> type[T]:
+    """Use Rust positional fields for a JSON record or enum payload."""
+    setattr(record, "_sdk_positional", True)
+    return record
+
+
 def _json_plan(plan: _Plan):
     kind, data = plan.kind, plan.data
     if kind == "record":

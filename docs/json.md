@@ -84,11 +84,36 @@ fixed arrays and guest declarations. JSON has these additional rules.
 
 - A record is an object. Its field names are case-sensitive. Extra
   fields are ignored. Missing optional fields become `None`. Other
-  fields are required. Duplicate keys cause an error.
+  fields are required. Duplicate keys cause an error. You can also read a
+  record from an array in field order. Include all fields in the array.
+  Use `null` for an absent optional field.
 - An enum member uses its name. For `Variants`, use an empty record for
   a unit variant or a record with named fields for a struct variant.
   The variant name is the class name. A struct variant has one outer
   object key, such as `{"Changed":{"data":[0,255]}}`.
+- To use a Rust tuple struct or tuple variant, add `@positional` above
+  `@dataclass`. With two or more fields the encoder writes an array.
+  One field gives the inner value, as for a Rust newtype. A standalone
+  record with no fields gives `null`, as for a Rust unit struct. An enum
+  variant with no fields keeps its name. Bincode uses the same field
+  order with or without the decorator.
+
+  ```python
+  from dataclasses import dataclass
+  from freenet import JsonEncoder
+  from freenet.serde import U8, positional
+
+
+  @positional
+  @dataclass
+  class Pair:
+      left: U8
+      right: U8
+
+
+  assert JsonEncoder(Pair).encode(Pair(3, 5)) == b"[3,5]"
+  ```
+
 - Use string, `Char`, integer, Boolean or enum map keys. For example,
   `JsonEncoder(dict[I16, U8])` reads `{"-1":7}` as `{-1: 7}`. Use
   decimal integers without a plus sign or leading zeros. Use `"true"`

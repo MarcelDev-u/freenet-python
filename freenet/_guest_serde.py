@@ -276,6 +276,12 @@ class BincodeEncoder:
         return parts[0] if parts else b""
 
 
+def positional(record):
+    """Use Rust positional fields for a JSON record or enum payload."""
+    setattr(record, "_sdk_positional", True)
+    return record
+
+
 def _json_plan(schema):
     plan = _plan(schema)
     if plan[0] == "record":
