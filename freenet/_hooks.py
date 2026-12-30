@@ -37,9 +37,10 @@ SIGNATURES: dict[str, dict[str, tuple[str, ...]]] = {
 PREDICATES = {"validate", "validate_related"}
 
 
-def contract(hooks: Container[str]) -> str:
+def contract(hooks: Container[str], *, update: str = "") -> str:
     """Supply defaults only for the hooks the author omitted."""
-    wrapper = CONTRACT
+    wrapper = CONTRACT + ("" if update else _APPLY) + _VALIDATE
+    wrapper += (update or _UPDATE) + _SUMMARY
     if "related_keys" not in hooks:
         wrapper += """
 fn related_keys(_: &[u8], _: &[u8]) -> Option<Vec<u8>> {
@@ -52,7 +53,7 @@ fn validate_related(
     _: &[u8], _: &[u8], _: &[u8], _: &[u8]
 ) -> Option<bool> { Some(true) }
 """
-    if "update_related" not in hooks:
+    if not update and "update_related" not in hooks:
         wrapper += """
 fn update_related(
     _: &[u8], _: &[u8], _: &[u8], _: bool, _: &[u8]
@@ -77,7 +78,10 @@ fn dependencies(
     Some(keys.iter().copied().collect())
 }
 
-fn apply_related(
+"""
+
+
+_APPLY = """fn apply_related(
     current: &[u8], key: ContractInstanceId, data: &[u8],
     delta: bool, params: &[u8],
 ) -> Option<Vec<u8>> {
@@ -92,7 +96,10 @@ fn apply_related(
     update_related(current, key.as_bytes(), data, delta, params)
 }
 
-#[contract]
+"""
+
+
+_VALIDATE = """#[contract]
 impl ContractInterface for PythonContract {
     fn validate_state(
         parameters: Parameters<'static>, state: State<'static>,
@@ -139,7 +146,10 @@ impl ContractInterface for PythonContract {
         if validate(&state, params) != Some(true) {
             return Err(ContractError::InvalidState);
         }
-        let mut current = state.into_bytes();
+"""
+
+
+_UPDATE = """        let mut current = state.into_bytes();
         for change in updates {
             let next = match change {
                 UpdateData::Delta(data) if data.is_empty() => continue,
@@ -168,7 +178,10 @@ impl ContractInterface for PythonContract {
             current = next;
         }
         Ok(UpdateModification::valid(State::from(current)))
-    }
+"""
+
+
+_SUMMARY = """    }
 
     fn summarize_state(
         parameters: Parameters<'static>, state: State<'static>,

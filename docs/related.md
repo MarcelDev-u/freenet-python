@@ -123,3 +123,65 @@ a raw 32-byte instance ID. Use these rules for each hook.
 The wrapper does not retain related states between calls or subscribe
 to changes. A related ID alone does not prove who supplied the data.
 Use contract rules to check the data before you accept it.
+
+## Process a complete update batch with PocketPy
+
+Use `update_batch(state, updates, parameters)` in place of `update` and
+`update_related`. Omit the last argument if the hook needs no parameters.
+Select `--backend pocketpy` or `--backend auto` for a single file.
+
+The hook receives the current state and a tuple of `freenet.guest.Update`
+objects in the order that Core supplies. The tuple can be empty. Each
+object has three fields.
+
+| Field | Value |
+| --- | --- |
+| `related_to` | Raw 32-byte instance ID, or `None` for this contract |
+| `state` | Full state bytes, or `None` for a delta alone |
+| `delta` | Delta bytes, or `None` for a state alone |
+
+A combined update has both fields. An empty field contains `b""`.
+Test for `None` to distinguish a missing field from an empty field.
+
+The SDK validates the current state and the final state. The batch hook
+must check all incoming data, including related IDs and state bytes.
+The `related_keys` and `validate_related` hooks still apply during state
+validation. They do not filter the batch. Raise `ValueError` to reject it.
+
+The following hook reads a one-byte minimum from another contract.
+Pass that contract's raw instance ID as the deployment parameters.
+The other hooks must use a one-byte state for this example.
+
+```python
+from freenet.guest import requires
+
+
+def update_batch(state, updates, parameters):
+    minimum = None
+    value = state[0]
+    for item in updates:
+        if item.related_to is None:
+            for field in (item.state, item.delta):
+                if field is not None:
+                    if len(field) != 1:
+                        raise ValueError("Expected one byte")
+                    value = max(value, field[0])
+        elif item.related_to == parameters and item.state is not None:
+            if len(item.state) != 1:
+                raise ValueError("Invalid minimum")
+            minimum = item.state[0]
+    if minimum is None:
+        return requires(parameters)
+    return bytes([max(value, minimum)])
+```
+
+Return `requires(key)` to request state once. Return
+`requires(key, subscribe=True)` to request state and a subscription.
+For mixed modes use `requires(first, (second, True))`. The modes map to
+`StateOnce` and `StateThenSubscribe` in the Rust SDK. Core controls actual
+subscription delivery.
+
+A request returns no new state. Ask for all missing IDs in one call.
+Core can retry the hook with related states in the batch. Check each
+ID before use. Local tests on Core 1.0.1 and 1.0.2 verified one retry
+with a locally stored contract. A failed request can reject the update.
