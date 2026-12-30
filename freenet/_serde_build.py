@@ -47,10 +47,11 @@ def _schema(node: ast.expr, units: set[str]) -> str:
             return f"('wrapped', {child(arg)})"
         if name in ("list", "List"):
             return f"('list', {child(arg)}, None)"
+        if name in ("tuple", "Tuple"):
+            fields = arg.elts if isinstance(arg, ast.Tuple) else [arg]
+            items = ", ".join(map(child, fields))
+            return f"('tuple', [{items}])"
         if isinstance(arg, ast.Tuple):
-            if name in ("tuple", "Tuple"):
-                items = ", ".join(map(child, arg.elts))
-                return f"('tuple', [{items}])"
             if len(arg.elts) == 2:
                 left, right = arg.elts
                 if name in ("dict", "Dict"):
