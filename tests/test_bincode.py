@@ -144,12 +144,16 @@ class CodecTests(unittest.TestCase):
 class SessionTest(unittest.IsolatedAsyncioTestCase):
     async def test_native_session(self):
         async def handler(ws):
+            if await ws.recv() != FRAMES["get"]:
+                return
             await ws.send(FRAMES["fetched"])
             await ws.send(FRAMES["ok"])
 
         async with serve(handler, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
             async with NativeSession(f"ws://127.0.0.1:{port}") as session:
+                await session.send(bc.get(ID, fetch_contract=True,
+                                          subscribe=True))
                 result = await session.recv(decode=bc.decode)
                 self.assertEqual(result.code, CODE)
                 self.assertEqual(await session.recv(), FRAMES["ok"])

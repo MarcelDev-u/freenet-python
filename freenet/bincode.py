@@ -1,14 +1,22 @@
-"""Encode native client requests."""
+"""Encode native client requests and decode complete freenet-stdlib replies."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from struct import pack
 
 from . import wire
 from .delegates import (
-    ApplicationMessage, DelegateKey, Inbound, UserInputResponse,
+    ApplicationMessage, ContextUpdated, DelegateKey, DelegateResponse,
+    Inbound, Outbound, RequestUserInput, UserInputResponse,
 )
-from .node import Diagnostics
-from .wire import Key, decode_key
+from .errors import _read_error
+from .node import Diagnostics, _Reader
+from .reports import (
+    NeighborHostingInfo, NetworkDebug, NodeDiagnosticsResponse, Peer,
+)
+from .wire import (
+    ContractNotFound, Key, ProtocolError, Response, decode_key,
+)
 
 
 def _size(data: bytes) -> bytes:
@@ -139,3 +147,112 @@ def diagnostics(config: Diagnostics = Diagnostics()) -> bytes:
 
 def neighbor_hosting() -> bytes:
     return pack("<II", 4, 3)
+
+
+@dataclass(frozen=True, slots=True)
+class SubscribeResponse(Response):
+    subscribed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class QueryResponse:
+    kind: str
+    report: (list[Peer] | NetworkDebug | NodeDiagnosticsResponse
+             | NeighborHostingInfo)
+
+
+_REPORTS = ("connected_peers", "subscription_info", "diagnostics",
+            "neighbor_hosting")
+
+
+class _Reply(_Reader):
+    def key(self) -> bytes:
+        return bytes(self.take(32))
+
+    def blob(self) -> bytes:
+        return bytes(self.take(self.u64()))
+
+    def contract(self) -> Response:
+        tag = self.u32()
+        key = self.key()
+        if tag == 5:
+            if self.data:
+                raise ProtocolError("Unexpected data after the missing ID")
+            raise ContractNotFound(key)
+        if tag == 6:
+            return Response("unsubscribe", key, was_subscribed=self.flag())
+        digest = self.key()
+        if tag == 0:
+            code = params = None
+            if self.flag():
+                if self.u32() or self.u32():
+                    raise ProtocolError("Unsupported contract version")
+                code = self.blob()
+                stored = self.key()
+                params = self.blob()
+                if (stored != digest or self.key() != key
+                        or self.key() != digest
+                        or wire.code_hash(code) != digest
+                        or wire._instance(digest, params) != key):
+                    raise ProtocolError("Inconsistent contract key")
+            return Response("get", key, self.blob(), code=code,
+                            parameters=params, code_hash=digest)
+        if tag == 1:
+            return Response("put", key, code_hash=digest)
+        if tag == 2:
+            change = self.u32()
+            if change > 5:
+                raise ProtocolError("Unknown contract update")
+            related = self.key() if change >= 3 else None
+            data = self.blob()
+            extra = self.blob() if change % 3 == 2 else None
+            return Response("notification", key, data, delta=change % 3 == 1,
+                            related_to=related, extra_delta=extra,
+                            code_hash=digest)
+        if tag == 3:
+            return Response("update", key, self.blob(), code_hash=digest)
+        if tag == 4:
+            return SubscribeResponse("subscribe", key, code_hash=digest,
+                                     subscribed=self.flag())
+        raise ProtocolError("Unknown contract response")
+
+    def message(self) -> Outbound:
+        tag = self.u32()
+        if tag == 0:
+            return ApplicationMessage(self.blob(), self.blob(), self.flag())
+        if tag == 1:
+            return RequestUserInput(self.u32(), self.blob(),
+                                    tuple(self.many(self.blob)))
+        if tag == 2:
+            return ContextUpdated(self.blob())
+        raise ProtocolError("Expected a delegate message for an application")
+
+
+def decode(frame: bytes) -> Response | QueryResponse:
+    """Read one complete native result after NativeSession joins its chunks."""
+    reader = _Reply(frame)
+    result = reader.u32()
+    if result == 1:
+        raise _read_error(reader)
+    if result:
+        raise ProtocolError("Invalid native result")
+    tag = reader.u32()
+    if tag == 0:
+        response = reader.contract()
+    elif tag == 1:
+        response = DelegateResponse(
+            "delegate", reader.key(), code_hash=reader.key(),
+            values=tuple(reader.many(reader.message)),
+        )
+    elif tag == 2:
+        report = reader.u32()
+        if report >= len(_REPORTS):
+            raise ProtocolError("Unknown node report")
+        return QueryResponse(_REPORTS[report], _Reader(frame).report(report))
+    elif tag == 3:
+        response = Response("ok")
+    else:
+        raise ProtocolError("Expected a complete native reply")
+    if reader.data:
+        raise ProtocolError("Unexpected bytes after the reply")
+    return response
