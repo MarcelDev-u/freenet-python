@@ -8,6 +8,10 @@ import subprocess
 from tempfile import TemporaryDirectory
 from typing import Literal
 
+from . import manifest
+
+inspect_manifest = manifest.inspect_manifest
+
 
 Backend = Literal["rust", "static", "embedded", "pocketpy"]
 Profile = Literal["release", "dev", "size", "speed"]
