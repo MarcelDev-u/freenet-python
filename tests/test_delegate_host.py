@@ -9,6 +9,12 @@ from freenet import embedded, static
 
 SOURCE = """
 def process(message, params, ctx):
+    if message == b"utility":
+        ctx.log(b"test delegate")
+        now = ctx.now_ms()
+        if now > 0:
+            return ctx.random_bytes(16)
+        return b""
     if message == b"caller":
         app = ctx.web_app()
         caller = ctx.caller_delegate()

@@ -70,7 +70,8 @@ local node to find guest errors. An exception or an incorrect result type
 can cause Core to reject the operation.
 
 Use process(message) or process(message, parameters) for a delegate.
-Use [static or embedded](delegate-host.md) for the delegate host API.
+Add a third argument for [host calls](delegate-host.md). Add a fourth
+argument for node events, message batches and background tasks.
 Use [native hooks](native-hooks.md) for compatible C or C++ code. A desktop
 Python extension cannot load in the guest. The SDK disables the OS,
 clock, random and raw memory modules. The guest has no WASI host.

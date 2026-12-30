@@ -6,7 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from freenet import embedded, static, wasm
+from freenet import embedded, pocketpy, static, wasm
 
 
 SOURCE = """
@@ -85,7 +85,7 @@ BACKGROUND = """
 
 class EventTests(unittest.TestCase):
     def test_build(self):
-        for backend in (static, embedded):
+        for backend in (static, embedded, pocketpy):
             with self.subTest(backend=backend), TemporaryDirectory() as tmp:
                 project = backend.create(Path(tmp) / "d", BACKGROUND + SOURCE,
                                          "delegate")
@@ -94,6 +94,17 @@ class EventTests(unittest.TestCase):
                 self.assertIn("lifecycle = [Installed, NodeStarted]", code)
                 self.assertIn("wakeups = [r#refresh = 120]", code)
                 self.assertIn("process_event(", code)
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY"), "needs Zig")
+    def test_guest_events(self):
+        with TemporaryDirectory() as tmp:
+            project = wasm.create(Path(tmp) / "d", "delegate",
+                                  backend="pocketpy",
+                                  source=BACKGROUND + SOURCE)
+            code = wasm.build(project)
+            self.assertIn(b"freenet-manifest", code)
+            self.assertIn(b'"tag":"refresh"', code)
+            self.assertIn(b"blueloveTH", code)
 
     def test_background_declarations(self):
         for options in ('installed=False', 'unknown=True',
@@ -118,6 +129,8 @@ class EventTests(unittest.TestCase):
         hook = "def process(m,p,ctx): ctx.reply(m); return m"
         with self.assertRaises(ValueError):
             static.translate(hook, "delegate")
+        with self.assertRaises(ValueError):
+            pocketpy.translate(hook, "delegate")
         old = static.translate("def process(m,p,ctx): return m", "delegate")
         self.assertNotIn("process_event", old)
         self.assertNotIn("manifest(", static.translate(SOURCE, "delegate"))

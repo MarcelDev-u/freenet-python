@@ -21,7 +21,7 @@ def process(message, parameters, ctx):
     return b"saved"
 ```
 
-Save the code in `delegate.py`. Choose `static` or `embedded`.
+Save the code in `delegate.py`. Choose `static`, `embedded` or `pocketpy`.
 
 ```sh
 freenet-async init store --kind delegate --backend static --source delegate.py
@@ -34,18 +34,27 @@ to process other events.
 
 ## Write host calls
 
-Use one host call per statement. Assign the result to a new name, test
+With static or embedded, use one host call per statement.
+Assign the result to a new name, test
 a Boolean result with `if`, or return a byte result. Use local variables
 to combine results. End each block with a return. Use early returns
 instead of `else`. The embedded backend runs each ordinary expression
 in its bytecode interpreter. Both backends call the Rust host directly.
 
-The methods in this table take positional byte arguments.
+With PocketPy, you can pass the context to a helper and use host calls
+in loops or expressions. The context is valid only for this event.
+Check the Boolean result of each write. Use a fourth argument to send
+requests or return `None` without a reply.
+
+Use positional arguments. Supply bytes unless the table specifies a number.
 
 | Call | Result |
 | --- | --- |
 | `ctx.web_app()` | Raw contract ID of the calling web app, or empty bytes |
 | `ctx.caller_delegate()` | Raw instance ID of the calling delegate, or empty bytes |
+| `ctx.log(text)` | Send UTF-8 bytes to the node log. Return True. |
+| `ctx.now_ms()` | Node time in milliseconds since the Unix epoch |
+| `ctx.random_bytes(count)` | Random bytes from the node. Use an integer from 0 to 65535. |
 | `ctx.read()` | Current context bytes |
 | `ctx.len()`, `ctx.is_empty()` | Byte count or Boolean |
 | `ctx.write(data)`, `ctx.clear()` | True if the host replaced or cleared the context |
@@ -61,8 +70,11 @@ The node supplies the origin. A delegate caller replaces the web app
 origin. Do not treat an empty origin as proof of ownership. Context is
 temporary. Use secrets for persistent values.
 
-An unassigned write, clear, set or remove call stops processing if it
-returns false. Assign the Boolean if you need to handle failure yourself.
+Keep secrets out of logs. Time and random data are available only in
+delegates. The SDK limits each random request to 65535 bytes.
+
+With static or embedded, a write, clear, set or remove call with no
+assignment stops processing if it returns false. Assign the Boolean if you need to handle failure yourself.
 Missing secret and contract reads, invalid ID lengths and failed child
 creation stop processing with a delegate error. The synchronous
 `get_contract_state` method reads only the local store.
@@ -88,7 +100,7 @@ FREENET_TEST_URL=ws://127.0.0.1:7509/v1/contract/command \
 
 ## Process node events
 
-Use four arguments to receive events on the static or embedded backend.
+Use four arguments to receive events on any Python backend.
 Existing hooks with fewer arguments still receive only application data.
 The fourth argument is an event name in bytes. Use the event name to
 select the handler before you read the data.

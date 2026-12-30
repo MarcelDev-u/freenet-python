@@ -14,7 +14,7 @@ async def check(url):
         base = Path(tmp)
         contract = wasm.build(wasm.create(base / "c"))
         async with Client(url, timeout=15) as client:
-            for backend in ("static", "embedded"):
+            for backend in ("static", "embedded", "pocketpy"):
                 ref = await client.deploy(contract, bytes(256),
                                           parameters=os.urandom(16))
                 project = wasm.create(base / backend, "delegate",

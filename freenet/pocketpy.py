@@ -168,6 +168,13 @@ def translate(source: str, kind: str) -> str:
                 raise ValueError(f"Duplicate hook {fn.name}")
             if _hooks.rust_stub(fn):
                 raise ValueError("Select static or embedded for a Rust hook")
+            if (kind == "delegate"
+                    and len(fn.args.args + fn.args.posonlyargs) >= 3):
+                from . import _pocket_host
+                if sum(isinstance(f, ast.FunctionDef) and f.name == "process"
+                       for f in tree.body) > 1:
+                    raise ValueError("Duplicate hook process")
+                return _pocket_host.translate(fn) + _RUNTIME
             found[fn.name] = _entry(fn, signatures[fn.name])
     missing = signatures.keys() - found.keys() - _hooks.RELATED.keys()
     if missing:
@@ -205,6 +212,9 @@ def prepare(directory: str | Path, *, root: Path | None = None,
     from . import _pocket_build
     code = translate(source, kind)
     bridge = _bridge(source, root or path)
+    if kind == "delegate":
+        from . import _pocket_host
+        bridge += _pocket_host.BRIDGE
     target = path / "src/lib.rs"
     if not target.is_file() or target.read_text(encoding="utf-8") != code:
         target.write_text(code, encoding="utf-8")

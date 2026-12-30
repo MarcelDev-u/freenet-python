@@ -9,13 +9,30 @@ from freenet import ApplicationMessage, Client, DelegateKey, wasm
 from tests.test_delegate_host import program
 
 
+CHECKS = """
+def check(ctx):
+    for n in [-1, 65536, b"wrong"]:
+        try:
+            ctx.random_bytes(n)
+            return b"bad"
+        except RuntimeError:
+            pass
+    return ctx.random_bytes(0) + b"ok"
+"""
+
+
 async def check(url):
     with TemporaryDirectory() as tmp:
         base = Path(tmp)
         contract = wasm.build(wasm.create(base / "c"))
         child = wasm.build(wasm.create(base / "d", "delegate"))
-        for backend in ("static", "embedded"):
+        for backend in ("static", "embedded", "pocketpy"):
             source = program(os.urandom(32), os.urandom(24))
+            if backend == "pocketpy":
+                source = CHECKS + source.replace(
+                    "    if message == b\"utility\":",
+                    "    if message == b'checks': return check(ctx)\n"
+                    "    if message == b'utility':")
             path = wasm.create(base / backend, "delegate", backend=backend,
                                source=source)
             code = wasm.build(path)
@@ -32,6 +49,11 @@ async def check(url):
                     print(backend, message, "passed")
 
                 try:
+                    if backend == "pocketpy":
+                        await expect(b"checks", b"ok")
+                    result = await agent.send(b"utility")
+                    assert len(result[0].payload) == 16
+                    print(backend, "utilities passed")
                     await expect(b"caller", b"")
                     await expect(b"A", b"ok")
                     await expect(b"read", b"A")
