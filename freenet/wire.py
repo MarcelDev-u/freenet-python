@@ -225,14 +225,22 @@ def update(key: Key, data: bytes, *, code_hash: bytes, delta: bool = False,
     return b.contract(2, b.table(target, change))
 
 
-def subscribe(key: Key, summary: bytes = b"") -> bytes:
-    b = _Request(len(summary) + 256)
-    return b.contract(4, b.table(b.key(key), b.CreateByteVector(summary)))
+def subscribe(key: Key, summary: bytes | None = b"") -> bytes:
+    b = _Request(len(summary or b"") + 256)
+    target = b.key(key)
+    value = b.CreateByteVector(summary) if summary is not None else 0
+    return b.contract(4, b.table(target, value))
 
 
 def unsubscribe(key: Key) -> bytes:
     b = _Request(256)
     return b.contract(5, b.table(b.key(key)))
+
+
+def disconnect(cause: str | None = None) -> bytes:
+    b = _Request(256)
+    return b.finish(3, b.table(b.CreateString(cause) if cause is not None
+                               else 0))
 
 
 def authenticate(token: str) -> bytes:
