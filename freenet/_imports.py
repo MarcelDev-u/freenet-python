@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 from copy import deepcopy
 from importlib.machinery import PathFinder
 from importlib.util import resolve_name
@@ -28,6 +29,47 @@ def _bindings(node: ast.Import | ast.ImportFrom, package: str):
                     raise ValueError("Use absolute imports in the entry file")
                 module = resolve_name(module, package)
             yield item.asname or item.name, (module, item.name)
+
+
+def _literal(value: ast.expr) -> bool:
+    return isinstance(value, ast.Constant) and (
+        type(value.value) in (bool, bytes)
+        or type(value.value) is int and 0 <= value.value < 2**63)
+
+
+def _eager(expr: ast.AST, seen: set[ast.AST]) -> Iterator[ast.expr]:
+    """List operations that always run, in operand evaluation order."""
+    if isinstance(expr, (ast.Name, ast.Constant)) or expr in seen:
+        return
+    seen.add(expr)
+    if isinstance(expr, ast.IfExp):
+        yield from _eager(expr.test, seen)
+    elif isinstance(expr, ast.BoolOp):
+        yield from _eager(expr.values[0], seen)
+    else:
+        for child in ast.iter_child_nodes(expr):
+            yield from _eager(child, seen)
+    if isinstance(expr, ast.expr):
+        yield expr
+
+
+def _check_order(key: str, values: list[ast.expr], result: ast.expr):
+    # Substitution keeps the same AST object for each reference. Check for
+    # copies before walking the full tree. A chain can double at each step.
+    seen: set[ast.AST] = set()
+    for node in ast.walk(result):
+        if (isinstance(node, ast.expr)
+                and not isinstance(node, (ast.Name, ast.Constant))):
+            if node in seen:
+                raise ValueError(f"{key} would repeat an eager expression")
+            seen.add(node)
+    # The arguments and local assignments must run before the return value.
+    # An index operation can fail even if the helper ignores its result.
+    seen.clear()
+    required = (op for value in values for op in _eager(value, seen))
+    actual = _eager(result, set())
+    if any(next(actual, None) is not op for op in required):
+        raise ValueError(f"{key} would change eager evaluation order")
 
 
 class _Library:
@@ -91,23 +133,23 @@ class _Library:
         params = fn.args
         names = [p.arg for p in params.posonlyargs + params.args]
         body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
-        if (fn.decorator_list or params.defaults or params.kwonlyargs
-                or params.vararg or params.kwarg or len(body) != 1
-                or not isinstance(body[0], ast.Return) or not body[0].value):
-            raise ValueError(f"{key} must have plain positional parameters "
-                             "and one return expression")
-        if len(args) != len(names):
-            raise ValueError(f"{key} expects {len(names)} arguments")
-        if not all(isinstance(a, (ast.Name, ast.Constant)) for a in args):
-            raise ValueError(f"Pass names or literals to {key} so the "
-                             "compiler can substitute arguments safely")
-        expr = body[0].value
-        self.remaining -= sum(1 for _ in ast.walk(expr))
+        if (fn.decorator_list or params.kwonlyargs or params.vararg
+                or params.kwarg or len(set(names)) != len(names)):
+            raise ValueError(f"{key} must have plain positional parameters")
+        if not all(_literal(d) for d in params.defaults):
+            raise ValueError(f"{key} requires literal defaults")
+        missing = len(names) - len(args)
+        if not 0 <= missing <= len(params.defaults):
+            raise ValueError(f"{key} expects {len(names)} arguments "
+                             f"({len(params.defaults)} optional)")
+        if missing:
+            args = [*args, *params.defaults[-missing:]]
+        self.remaining -= sum(1 for _ in ast.walk(fn))
         if self.remaining < 0:
             raise ValueError(f"Helper expansion limit exceeded at {key}")
         scope = _Calls(self, module, symbols, (*stack, key))
         scope.parameters = dict(zip(names, args))
-        return scope.visit(deepcopy(expr))
+        return scope.block(deepcopy(body), args)
 
 
 class _Calls(ast.NodeTransformer):
@@ -119,6 +161,40 @@ class _Calls(ast.NodeTransformer):
         self.parameters: dict[str, ast.expr] = {}
         self.used: set[str] = set()
         self.bound: set[str] = set()
+
+    def block(self, body: list[ast.stmt], values: list[ast.expr]) -> ast.expr:
+        key = self.stack[-1]
+        for index, stmt in enumerate(body):
+            last = index == len(body) - 1
+            if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+                targets = (stmt.targets if isinstance(stmt, ast.Assign)
+                           else [stmt.target])
+                if (len(targets) != 1 or not isinstance(targets[0], ast.Name)
+                        or stmt.value is None):
+                    raise ValueError(f"{key} needs a single local binding")
+                name = targets[0].id
+                if (name in self.parameters or name in self.symbols
+                        or name in _BUILTINS):
+                    raise ValueError(f"{key} must use a new local name")
+                value = self.visit(stmt.value)
+                self.parameters[name] = value
+                values.append(value)
+                continue
+            if isinstance(stmt, ast.Return) and stmt.value and last:
+                result = self.visit(stmt.value)
+            elif isinstance(stmt, ast.If) and (not stmt.orelse or last):
+                test = self.visit(stmt.test)
+                outer = self.parameters.copy()
+                yes = self.block(stmt.body, [])
+                self.parameters = outer
+                no = self.block(stmt.orelse or body[index + 1:], [])
+                result = ast.copy_location(ast.IfExp(test, yes, no), stmt)
+            else:
+                raise ValueError(f"{key} needs assignments, guards or a "
+                                 "final return expression")
+            _check_order(key, values, result)
+            return result
+        raise ValueError(f"{key} must return a value on each path")
 
     def visit_FunctionDef(self, node):
         args = node.args.posonlyargs + node.args.args
@@ -187,8 +263,7 @@ class _Calls(ast.NodeTransformer):
             for arg in node.args:
                 if isinstance(arg, ast.Name) and arg.id not in self.bound:
                     raise ValueError(f"Line {arg.lineno}: Unknown {arg.id}")
-                if isinstance(arg, ast.Constant) and type(arg.value) not in (
-                        int, bytes, bool):
+                if isinstance(arg, ast.Constant) and not _literal(arg):
                     raise ValueError(f"Line {arg.lineno}: Invalid literal")
         args = [self.visit(a) for a in node.args]
         return self.library.expand(module, member, args, self.stack)
@@ -221,7 +296,10 @@ def resolve(tree: ast.Module, root: Path) -> ast.Module:
                     and part.id in imports)):
             raise ValueError("Do not reuse an imported name")
     calls = _Calls(_Library(root), "", imports)
-    calls.visit(tree)
+    try:
+        calls.visit(tree)
+    except RecursionError as exc:
+        raise ValueError("Helper expression is too deep") from exc
     unused = imports.keys() - calls.used
     if unused:
         name = sorted(unused)[0]

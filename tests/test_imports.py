@@ -72,7 +72,7 @@ class Imports(unittest.TestCase):
             ("def check(x): return print(x)", "unsupported global"),
             ("def check(x): return x + 1", "Expected"),
             ("@effect\ndef check(x): return True", "plain positional"),
-            ("def check(x):\n    y = x\n    return y", "one return"),
+            ("def check(x):\n    y = x", "return"),
             ("def check(x, y): return x == y", "expects 2"),
         ]
         for body, error in cases:
@@ -91,6 +91,99 @@ class Imports(unittest.TestCase):
         local = APP.replace("return choose(message)",
                             "alias = message\n    return choose(alias)")
         static.translate(local, "delegate", root=self.root)
+
+    def check_inline(self, helper, expression, expected):
+        (self.root / "helpers.py").write_text(helper)
+        entry = "from helpers import keep\ndef process(m): return "
+        inline = "def process(m): return " + expected
+        for compiler in (static.translate, embedded._compile):
+            with self.subTest(compiler=compiler.__module__):
+                self.assertEqual(compiler(entry + expression, "delegate",
+                                          root=self.root),
+                                 compiler(inline, "delegate"))
+
+    def test_guard_locals_and_defaults(self):
+        helper = """
+def at_most(n, limit=63):
+    return n <= limit
+
+def keep(data, fallback=b"", limit=63):
+    size: int = len(data)
+    valid = at_most(size, limit)
+    if not valid:
+        return fallback
+    if data == b"x":
+        result = b"special"
+        return result
+    return data
+"""
+        self.check_inline(helper, "keep(m)",
+                          'b"" if not len(m) <= 63 else '
+                          '(b"special" if m == b"x" else m)')
+        self.check_inline(helper, "keep(m, b'!', 2)",
+                          'b"!" if not len(m) <= 2 else '
+                          '(b"special" if m == b"x" else m)')
+
+    def test_nested_calls(self):
+        helper = """
+def head(data):
+    return data[0]
+
+def keep(data, yes=True):
+    if len(data) == 0:
+        return b""
+    else:
+        first = head(data)
+        n = min(first, 9)
+        return bytes([n])
+"""
+        self.check_inline(helper, "keep(m)",
+                          'b"" if len(m) == 0 else bytes([min(m[0], 9)])')
+        self.check_inline('def keep(x): return x + b"!"',
+                          'keep(keep(m))', 'm + b"!" + b"!"')
+
+    def test_preserve_eager_order(self):
+        cases = [
+            ("return b'ignored'", "keep(m[0])"),
+            ("return b'x' if True else bytes([x])", "keep(m[0])"),
+            ("return bytes([x, x])", "keep(m[0])"),
+            ("unused = x[0]; return b'ok'", "keep(m)"),
+            ("a = x[0]; b = x[1]; return bytes([b, a])", "keep(m)"),
+            ("a = x[0]; return b'' if len(x) == 0 else bytes([a])",
+             "keep(m)"),
+        ]
+        for body, call in cases:
+            (self.root / "helpers.py").write_text("def keep(x): " + body)
+            for compiler in (static.translate, embedded._compile):
+                with self.subTest(body=body, call=call, compiler=compiler):
+                    with self.assertRaisesRegex(ValueError, "eager"):
+                        compiler("from helpers import keep\n"
+                                 "def process(m): return " + call,
+                                 "delegate", root=self.root)
+
+    def test_expansion_stays_bounded(self):
+        body = "def keep(x):\n    n0 = x[0]\n"
+        for i in range(50):
+            body += f"    n{i+1} = n{i} + n{i}\n"
+        for result in ('b""', 'bytes([n50])'):
+            (self.root / "helpers.py").write_text(
+                body + "    return " + result)
+            with self.assertRaisesRegex(ValueError, "eager"):
+                static.translate(APP, "delegate", root=self.root)
+
+    def test_reject_unsafe_functions(self):
+        for body in (
+            "def keep(x, y=side_effect()): return x",
+            "def keep(x): x = x + b'b'; return x",
+            "def keep(x): a = x; a = b'a'; return a",
+            "def keep(x): a = a; return x",
+            "def keep(x): print(x); return x",
+            "def keep(x): return x; y = x",
+            "def keep(x):\n    if len(x) == 0: a = b''\n    return a",
+        ):
+            (self.root / "helpers.py").write_text(body)
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                static.translate(APP, "delegate", root=self.root)
 
     def test_missing_package(self):
         self.app.write_text("from unknown_sdk_package123 import fn\n"
