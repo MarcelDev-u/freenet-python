@@ -28,7 +28,7 @@ def update_batch(state, updates, parameters):
         return requires(parameters)
     if updates[0].delta == b'modes':
         other = b'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-        return requires(parameters, (other, True))
+        return requires(parameters, other, (other, True), parameters)
     if len(updates) == 1:
         return updates[0].delta
     result = state
@@ -93,6 +93,13 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(_BatchReader(batch([])).read(), ())
         with self.assertRaises(ValueError):
             Update(KEY)
+
+    def test_duplicate_requests(self):
+        second = bytes(32)
+        merged = requires(KEY, second, (KEY, True), (KEY, False))
+        self.assertEqual(merged.requests, ((KEY, True), (second, False)))
+        with self.assertRaises(TypeError):
+            requires((KEY, True), (KEY, 0))
 
     def test_bad_input(self):
         raw = batch(CASES)
