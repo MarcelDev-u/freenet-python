@@ -1,6 +1,7 @@
 """Check the same JSON values on CPython and PocketPy."""
 
 from freenet.serde import Some, _json_float, _json_int, _json_plan
+from freenet.serde import _json_int_key
 
 
 def _check(ok):
@@ -92,11 +93,23 @@ class Transfer:
             return plan[3](result)
         if kind == "map":
             _check(type(value) is dict)
-            _check(_json_plan(plan[1])[0] in ("str", "char"))
+            tag = _json_plan(plan[1])[0]
+            _check(tag in ("str", "char", "enum", "int", "bool"))
             self.reserve(len(value))
             result = {}
             for key, item in value.items():
-                result[child(plan[1], key)] = child(plan[2], item)
+                if not write and tag == "int":
+                    _check(0 < len(key) <= 40)
+                    key = _json_int_key(key, False)
+                elif not write and tag == "bool":
+                    _check(key in ("true", "false"))
+                    key = key == "true"
+                key = child(plan[1], key)
+                if write and tag == "int":
+                    key = _json_int_key(key, True)
+                elif write and tag == "bool":
+                    key = "true" if key else "false"
+                result[key] = child(plan[2], item)
             return result
         if kind == "bytes":
             _check(type(value) is (bytes if write else list))
