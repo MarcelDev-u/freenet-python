@@ -18,6 +18,8 @@ def reply(kind, key=KEY, subscribed=True):
         return b.contract(1, b.table(b.key(key), 0, b.CreateByteVector(b"s")))
     if kind == "put":
         return b.contract(2, b.table(b.key(key)))
+    if kind == "update":
+        return b.contract(4, b.table(b.key(key), b.CreateByteVector(b"sum")))
     if kind == "subscribe":
         return b.contract(6, b.table(b.key(key), flags=(True,)))
     if kind == "notification":
@@ -93,6 +95,28 @@ class Subscriptions(unittest.IsolatedAsyncioTestCase):
         expected = wire.put(b"test", b"s", b"params", subscribe=True,
                             related={bytes(32): b"other"})
         self.assertEqual(self.requests, [[expected, wire.unsubscribe(KEY)]])
+
+    async def test_repeat_put_and_subscribe(self):
+        self.initial = reply("update")
+        self.events = [reply("notification")]
+        async with self.client.put_and_subscribe(
+            b"test", b"s", parameters=b"params",
+        ) as sub:
+            self.assertEqual(sub.initial, wire.Response("update", KEY, b"sum"))
+            self.assertEqual((await anext(sub)).data, b"next")
+        self.assertEqual(self.requests[0][1:], [wire.subscribe(KEY)])
+
+    async def test_update_reply_requires_matching_put(self):
+        self.initial = reply("update", key=bytes(32))
+        with self.assertRaises(wire.ProtocolError):
+            async with self.client.put_and_subscribe(
+                b"test", b"s", parameters=b"params",
+            ):
+                self.fail("Unexpected key accepted")
+        self.initial = reply("update")
+        with self.assertRaises(wire.ProtocolError):
+            async with self.client.get_and_subscribe(KEY):
+                self.fail("Update accepted for GET")
 
     async def test_early_exit(self):
         async with self.client.subscription(KEY, summary=b"s") as sub:

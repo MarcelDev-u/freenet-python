@@ -115,7 +115,7 @@ class Subscriptions(Transport):
                             raise wire.ProtocolError("Too many early updates")
                         pending.append(event)
                         continue
-                    if event.kind != kind:
+                    if not event._matches_kind(kind):
                         raise wire.ProtocolError("Unexpected reply")
                     if first is None:
                         first = event

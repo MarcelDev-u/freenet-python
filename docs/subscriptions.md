@@ -22,12 +22,19 @@ async def first_change(key):
   publish a contract and subscribe. Supply related states with `related`.
   The first reply contains the contract key.
 
+When you publish the same contract again, Core can apply the PUT as an
+update. Both `client.put()` and `sub.initial` preserve the reply. If
+`kind` is `"update"`, `data` contains the update summary. The SDK checks
+the contract key in both reply types. `client.deploy()` still returns a
+contract handle.
+
 GET and PUT send both subscription flags by default. Set `blocking=False`
 to clear the flag that asks the node to wait for subscription setup.
 The SDK also sends SUBSCRIBE on the same socket and waits for confirmation.
 The local Freenet 1.0.1 test node did not send updates with the flags alone.
-Set `confirm=False` to skip this second request on a node that supports
-the flags. A successful GET or PUT alone does not confirm a subscription.
+Keep the default unless you have tested update delivery on your patched
+node. On such a node, set `confirm=False` to skip the second request.
+A successful GET or PUT alone does not confirm a subscription.
 
 A change can occur between a snapshot and confirmation. A timeout during
 confirmation does not mean that a write failed. Check the contract before

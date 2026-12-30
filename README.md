@@ -1,26 +1,28 @@
 # Freenet Async
 
-Use Python 3.10 or later to read, publish and watch contracts on a Freenet
-node. This independent SDK targets the FlatBuffers interface of
+Read, publish, and watch Freenet contracts from Python 3.10 or later.
+Use `async with Client()` to manage connections. Use `await client[key].read()`
+to get raw bytes, or select a codec to work with Python values.
+
+This independent SDK connects to a Freenet node over WebSockets.
+It targets the FlatBuffers interface of
 [@freenetorg/freenet-stdlib 0.4.0](https://www.npmjs.com/package/@freenetorg/freenet-stdlib/v/0.4.0).
 It also supports the native query and stream formats of freenet-stdlib
 0.12.4. This SDK does not support Hyphanet.
 
-## Choose a task
+## Guides in the source distribution
 
 | Task | Guide |
 | --- | --- |
-| Supply dependencies or update a contract | [Related states](docs/related.md) |
-| Subscribe, read changes and unsubscribe | [Subscriptions](docs/subscriptions.md) |
-| Register a delegate and send a message | [Delegates](docs/delegates.md) |
-| Read large states in blocks | [Streaming](docs/streaming.md) |
-| Inspect a node | [Diagnostics](docs/node.md) |
-| Send native bincode messages | [Native sessions](docs/native.md) |
-| Handle native node errors | [Typed errors](docs/errors.md) |
-| Build Python or Rust contracts and delegates | [WASM projects](docs/wasm.md) |
+| Supply dependencies or update a contract | `docs/related.md` |
+| Subscribe, read changes and unsubscribe | `docs/subscriptions.md` |
+| Register a delegate and send a message | `docs/delegates.md` |
+| Read large states in blocks | `docs/streaming.md` |
+| Inspect a node | `docs/node.md` |
+| Send native bincode messages | `docs/native.md` |
+| Handle native node errors | `docs/errors.md` |
+| Build Python or Rust contracts and delegates | `docs/wasm.md` |
 
-Use `freenet init maximum --backend static` to create a Python contract.
-Run `freenet build maximum --profile size -o maximum.wasm` to compile it.
 Both Python backends support a subset of Python and need Rust to build.
 Rust is optional if you already have compiled modules.
 
@@ -28,122 +30,193 @@ The low-level `wire.update` function now requires `code_hash`. Use
 `wire.code_hash(code)` with the raw WASM bytes. The high-level client
 can fetch the code and cache the verified hash automatically.
 
-## Start
+## Install
 
-Run these commands in the repository.
+Use a virtual environment. Select **one** installation method.
 
-```sh
-env_dir=$(mktemp -d)
-python3 -m venv "$env_dir"
-source "$env_dir/bin/activate"
-python -m pip install .
-freenet --help
-```
+- From the source directory, run `python -m pip install .`.
+- From a directory that contains one release wheel, run
+  `python -m pip install ./freenet_async-*.whl` in a POSIX shell.
+- After publication on PyPI, run `python -m pip install freenet-async`.
 
-Start your node. The default endpoint is
-`ws://127.0.0.1:50509/v1/contract/command?encodingProtocol=flatbuffers`.
-Set `FREENET_TOKEN` for the CLI if the node requires a bearer token.
-Use a trusted endpoint. Use TLS for remote connections.
+The distribution name is `freenet-async`. Import `freenet` in Python.
+Run `freenet-async` or `python -m freenet` for the SDK commands.
+The `freenet` command starts the node. Check the SDK without a node.
 
 ```sh
-freenet id contract.wasm --parameters parameters.bin
-freenet get "$CONTRACT_KEY" > state.bin
+python -c "from freenet import Client"
+freenet-async --help
 ```
 
-The first command works offline. The second command writes the state as
-bytes. A contract key is a Base58 string or 32 bytes in Python.
+## Try a contract on a local node
 
-## Read and watch JSON
+Install Freenet Core, Cargo and the `wasm32-unknown-unknown` Rust target.
+Start a disposable test node with `freenet local` in a separate terminal.
+The following example stores one byte. It keeps the larger value on update.
 
-Use a codec that matches the contract. Use `client[key]` for raw bytes,
-`client.contract(key, TEXT)` for UTF-8 or `Codec(encode, decode)` for a
-custom format.
+```sh
+freenet-async init maximum --backend static
+freenet-async build maximum -o maximum.wasm
+printf 'A' > initial.bin
+printf 'B' > next.bin
+key=$(freenet-async put maximum.wasm initial.bin)
+freenet-async update "$key" next.bin
+freenet-async get "$key"
+```
+
+The last command prints `B`. Use `--parameters FILE` with `put` for a
+contract that needs parameters. Use `update --delta` only if the input
+file contains a delta in the format that the contract accepts.
+
+## Read a contract
+
+Start a Freenet node. The default endpoint is
+`ws://127.0.0.1:7509/v1/contract/command?encodingProtocol=flatbuffers`.
+Set `CONTRACT_KEY` to the Base58 key of an existing contract. If the
+node requires a bearer token, set `FREENET_TOKEN`. The CLI reads this
+variable automatically. In Python, pass the token to `Client`.
+
+```sh
+freenet-async get "$CONTRACT_KEY" > state.bin
+```
+
+The CLI writes raw bytes to standard output. To use a different node,
+supply `--url` to `freenet-async get` or pass the URL to `Client(url, token=...)`.
+Use a trusted endpoint. Use `wss://` for remote connections.
+
+This program reads a contract that stores JSON. In Python, a key can be
+a Base58 string or a 32-byte instance ID.
 
 ```python
 import asyncio
-from contextlib import aclosing
 import os
 
 from freenet import Client, JSON
 
+
 async def main():
     async with Client(token=os.getenv("FREENET_TOKEN")) as client:
-        post = client.contract(os.environ["CONTRACT_KEY"], JSON)
-        print(await post.read())
-        async with aclosing(post.watch()) as states:
-            async for state in states:
-                print(state)
+        item = client.contract(os.environ["CONTRACT_KEY"], JSON)
+        print(await item.read())
+
 
 asyncio.run(main())
 ```
 
-A watch skips the acknowledgement. It does not get the initial state.
-A change can occur between a read and a subscription. If the contract
-uses deltas, supply a matching `summary`, an `initial` state and a
-`reduce(state, delta_bytes)` function to `watch`. A delta without a
-base or reducer raises `DeltaError`.
+Select a codec that matches the contract state.
+
+| Contract state | Python access |
+| --- | --- |
+| Raw bytes | `client[key]` |
+| UTF-8 text | `client.contract(key, TEXT)` |
+| JSON | `client.contract(key, JSON)` |
+| Custom format | `client.contract(key, Codec(encode, decode))` |
+
+Import `TEXT`, `JSON`, or `Codec` from `freenet`. A custom encoder must
+return bytes. Its decoder must accept bytes.
+
+## Wait for an update
+
+Call this function with an open client and a key for a JSON contract
+that sends complete states. The function closes the subscription after
+the first update.
+
+```python
+from contextlib import aclosing
+
+from freenet import JSON
+
+
+async def next_state(client, key):
+    item = client.contract(key, JSON)
+    async with aclosing(item.watch()) as states:
+        return await anext(states)
+```
+
+A watch skips the acknowledgement. It does not fetch the initial state.
+A change can occur between a read and a subscription.
+
+For a contract that sends deltas, pass a `reduce(state, delta_bytes)`
+function to `watch`. The function must return the new state. If the first
+update can be a delta, also pass `initial` and a matching `summary` in bytes.
+A delta without a base state or a reducer raises `DeltaError`.
 
 ## Publish and update
 
-Use compiled WASM and the parameters that the contract requires. This
-example assumes that the contract accepts JSON and permits the update.
+Use compiled WebAssembly and the parameters that the contract requires.
+To calculate the key offline, run the command below. Omit `--parameters`
+if the contract has no parameters.
+
+```sh
+freenet-async id contract.wasm --parameters parameters.bin
+```
+
+The example assumes that the contract accepts JSON and permits the write.
+The contract controls validation and merge rules.
 
 ```python
 from pathlib import Path
+
 from freenet import JSON
 
+
 async def publish(client):
-    post = await client.deploy(Path("contract.wasm").read_bytes(),
-                               {"n": 1}, codec=JSON)
-    await post.write({"n": 2})
-    return post.address
+    item = await client.deploy(
+        Path("contract.wasm").read_bytes(),
+        {"n": 1},
+        codec=JSON,
+        parameters=Path("parameters.bin").read_bytes(),
+    )
+    await item.write({"n": 2})
+    return item.address
 ```
 
-Use `post.delta(data)` to submit a contract-specific delta. The contract
-sets the validation and merge rules. Check state after a timeout before
-you repeat a write.
+Use `await item.delta(data)` to submit a delta in the contract's binary
+format. Check the state before you repeat a write after a timeout.
 
-## Low-level access
+## Work with protocol messages
 
-- Use `await client.get(key, fetch_contract=True)` to get a response with
-  state in `.data` and optional WASM in `.code`.
+- Use `await client.get(key, fetch_contract=True)` to get the state in
+  `.data` and optional WebAssembly in `.code`.
 - Use `await client.put(code, state, parameters=params)` or
   `await client.update(key, data, delta=True)` with bytes.
 - Iterate over `client.subscribe(key)` for the acknowledgement and events.
-- Use `await client.request(wire.get(key))` for a binary request.
-  Import `wire` from `freenet`. Use `wire.Decoder().feed` on successive
-  frames with the same decoder if you manage the socket yourself.
+- Import `wire` from `freenet` and use `await client.request(wire.get(key))`
+  to send a binary request. If you manage the socket, use one
+  `wire.Decoder()` per connection. Call `.feed(frame)` for each frame.
+  A return value of `None` means that the decoder needs more chunks.
 
-Use one event loop per client. The pool permits four concurrent requests
-by default. Each subscription uses a separate connection. The default
+## Connection limits and errors
+
+Use one event loop per client. The default pool permits four concurrent
+requests. Each subscription uses a separate connection. The default
 30-second timeout includes the wait for a pool slot. For a subscription,
-the timeout applies to the first response only. Use `pool_size`, `timeout`
-and `max_size` to change the limits. Handle `asyncio.TimeoutError`,
-`TransportError`, `ProtocolError` and `NodeError`. A missing contract
-raises `ContractNotFound`, a subclass of `NodeError`.
+the timeout covers setup and confirmation. Set `pool_size`,
+`timeout`, and `max_size` on `Client` to change the limits.
 
-## Verify
+Handle `asyncio.TimeoutError` for timeouts, `TransportError` for connection
+failures, `ProtocolError` for invalid messages, and `NodeError` for rejected
+requests. A missing contract raises `ContractNotFound`, a subclass of
+`NodeError`.
 
-```sh
-python -m pip install '.[dev]'
-flake8
-python -m unittest discover
-python -m build
-```
+For build instructions and package checks, see `RELEASE.md` in the
+source distribution.
+
+## Verify on a local node
 
 The unit tests use local sockets and TypeScript and Rust fixtures.
 For a live test, use a disposable Freenet 1.0.1 node. The test publishes
 one contract and registers and removes a delegate. It leaves the contract
 in the test store. Do not use a production node.
 
-With Cargo and the WASM target installed, run the following command.
+Install Cargo and the WASM target. Run this in the source directory.
 Replace 18759 with the WebSocket port of your local test node.
 
 ```sh
 python -m tests.live --port 18759
 ```
 
-This checks deployment, code retrieval, deltas, notifications, explicit
+This checks initial and repeat deployment, code retrieval, deltas, notifications, explicit
 removal of subscriptions, native state reads and delegate messages.
 It does not test propagation between peers. Local mode can reject node
 diagnostics. See `check.yml.example` for fixture generation commands.

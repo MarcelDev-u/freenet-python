@@ -78,6 +78,25 @@ class ApiTests(IsolatedAsyncioTestCase):
         expected = wire.put(code, '["Ł"]'.encode(), params)
         self.assertEqual(client.frames[0], expected)
 
+    async def test_repeat_put(self):
+        key = wire.contract_id(b"code", b"params")
+        reply = Response("update", key, b"summary")
+        client = Script(reply, reply, Response("update", key))
+        result = await client.put(b"code", b"s", parameters=b"params")
+        self.assertIs(result, reply)
+        ref = await client.deploy(b"code", "t", parameters=b"params",
+                                  codec=TEXT)
+        self.assertEqual(ref.key, key)
+        await ref.write("u")
+        self.assertEqual(client.frames[-1],
+                         wire.update(key, b"u", code_hash=HASH))
+
+    async def test_put_requires_matching_reply(self):
+        key = wire.contract_id(b"code")
+        for reply in (Response("update", KEY), Response("get", key)):
+            with self.assertRaises(ProtocolError):
+                await Script(reply).put(b"code", b"s")
+
     async def test_code_request(self):
         client = Script(Response("get", KEY, code=b"code"))
         response = await client.get(ADDRESS, fetch_contract=True)

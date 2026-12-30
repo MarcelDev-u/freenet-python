@@ -7,8 +7,29 @@ from unittest.mock import patch
 
 from websockets.asyncio.server import serve
 
-from freenet import wire
+from freenet import Client, NativeSession, Node, wire
 from freenet.transport import Transport, TransportError
+
+
+class Defaults(unittest.IsolatedAsyncioTestCase):
+    async def test_core_websocket_endpoint(self):
+        base = "ws://127.0.0.1:7509/v1/contract/command?encodingProtocol="
+        with patch("freenet.transport._DirectConnect",
+                   side_effect=OSError) as connect:
+            async with Client() as client, Node() as node:
+                with self.assertRaises(TransportError):
+                    await client.get(bytes(32))
+                with self.assertRaises(TransportError):
+                    await node.connected_peers()
+            with self.assertRaises(TransportError):
+                async with NativeSession():
+                    self.fail("Unexpected connection")
+        codecs = ("flatbuffers", "native", "native")
+        self.assertEqual(connect.call_count, len(codecs))
+        for call, codec in zip(connect.call_args_list, codecs):
+            self.assertEqual(call.args[0], base + codec)
+            headers = call.kwargs["additional_headers"]
+            self.assertEqual(headers["encoding-protocol"], codec)
 
 
 class Decoder:
