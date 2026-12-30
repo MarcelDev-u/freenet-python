@@ -167,3 +167,31 @@ to its WebSocket endpoint. Run `python -m tests.live_streaming` with
 the Rust WASM tools installed.
 
 Use [custom bincode schemas](bincode.md) for application data.
+
+## Inspect a FlatBuffers request
+
+Use `freenet.requests.decode` to read a complete client message in a
+test, host or proxy. The return type identifies the request.
+
+```python
+from freenet import requests, wire
+
+frame = wire.get(bytes(32), fetch_contract=True)
+request = requests.decode(frame)
+assert isinstance(request, requests.Get)
+assert request.key == bytes(32) and request.fetch_contract
+```
+
+The decoder accepts contract operations, delegate registrations, removals
+and messages, authentication, disconnect and stream chunks. A chunk is
+one piece of a serialized message. Collect the pieces before decoding the
+inner request. The native protocol also supports node queries and close.
+Use `wire.subscribe(key, None)` for an absent summary and
+`wire.subscribe(key, b"")` for a present empty summary.
+
+The decoder derives contract and delegate identities from supplied code
+and parameters. Decoding a request does not authenticate the sender or
+grant permissions. The application message path accepts application
+data and user answers. A host must check the caller before dispatch.
+Treat tokens and message contents as private. Repeated table references
+share an expansion budget of twice the frame length for each collection.
