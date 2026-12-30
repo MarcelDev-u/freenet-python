@@ -78,3 +78,26 @@ all [delegate events](delegates.md) so a host can inspect them.
 Freenet Core 1.0.1 accepts only `ApplicationMessage` from clients.
 Check each item before dispatch. Never trust a client to supply a node
 event or a delegate identity. Keep tokens and private payloads out of logs.
+
+## Forward a request without changing its fields
+
+Use `encode_request` to rebuild a decoded native frame. This preserves
+the registration cipher and nonce, delegate events, subscription flags,
+stream metadata and the order of related contracts.
+
+```python
+from freenet import bincode
+
+frame = bincode.register(b"code", b"params")
+request = bincode.decode_request(frame)
+assert bincode.encode_request(request) == frame
+```
+
+The registration builder sets the legacy cipher and nonce to zero.
+The encoder keeps the bytes in the request. A proxy can also preserve
+flag combinations that the application builders reject. Check the
+sender and the operation before you forward a message.
+
+Keep the received bytes if you need a record of the original request.
+An independent Rust serializer can write map entries in a different
+order. Reassembling and splitting a stream can also change the frames.

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from struct import pack
 
-from . import _native_responses, wire
+from . import _native_responses, requests as req, wire
 from .delegates import (
     ApplicationMessage, ContextUpdated, DelegateKey, DelegateResponse,
     Inbound, Outbound, RequestUserInput, UserInputResponse,
@@ -37,7 +37,11 @@ def _optional(value: bytes | None) -> bytes:
 def get(key: Key, *, fetch_contract: bool = False, subscribe: bool = False,
         blocking_subscribe: bool = False) -> bytes:
     flags = wire._flags(subscribe, blocking_subscribe)
-    return pack("<II32s???", 1, 2, decode_key(key), fetch_contract, *flags)
+    return _get(key, fetch_contract, *flags)
+
+
+def _get(key: Key, fetch: bool, subscribe: bool, blocking: bool) -> bytes:
+    return pack("<II32s???", 1, 2, decode_key(key), fetch, subscribe, blocking)
 
 
 def put(code: bytes, state: bytes, parameters: bytes = b"", *,
@@ -45,8 +49,12 @@ def put(code: bytes, state: bytes, parameters: bytes = b"", *,
         subscribe: bool = False, blocking_subscribe: bool = False) -> bytes:
     """Supply None for each related contract with no available state."""
     flags = wire._flags(subscribe, blocking_subscribe)
-    fields = _put_fields(code, state, parameters, related)
-    return b"".join((pack("<II", 1, 0), *fields, pack("<??", *flags)))
+    return _put(_put_fields(code, state, parameters, related), *flags)
+
+
+def _put(fields: list[bytes], subscribe: bool, blocking: bool) -> bytes:
+    return b"".join((pack("<II", 1, 0), *fields,
+                     pack("<??", subscribe, blocking)))
 
 
 def _put_fields(code: bytes, state: bytes, parameters: bytes,
@@ -105,11 +113,20 @@ def unsubscribe(key: Key) -> bytes:
 
 
 def register(code: bytes, parameters: bytes = b"") -> bytes:
+    # Core ignores the legacy fields. New requests use zeros.
+    return _register(code, parameters, bytes(32), bytes(24))
+
+
+def _register(code: bytes, parameters: bytes, cipher: bytes,
+              nonce: bytes) -> bytes:
+    if not isinstance(cipher, bytes) or len(cipher) != 32:
+        raise ValueError("Expected a 32-byte cipher")
+    if not isinstance(nonce, bytes) or len(nonce) != 24:
+        raise ValueError("Expected a 24-byte nonce")
     key = DelegateKey.from_code(code, parameters)
-    # The node discards the last two fields. Rust requires both arrays.
     return b"".join((pack("<IIII", 0, 1, 0, 0), _size(parameters), parameters,
                      _size(code), code, key.code_hash, key.instance,
-                     key.code_hash, bytes(32 + 24)))
+                     key.code_hash, cipher, nonce))
 
 
 def unregister(key: DelegateKey) -> bytes:
@@ -135,10 +152,14 @@ def _inbound(value: Inbound) -> bytes:
 
 def messages(key: DelegateKey, *values: Inbound,
              parameters: bytes = b"") -> bytes:
-    fields = [pack("<II", 0, 0), key.instance, key.code_hash,
-              _size(parameters), parameters, pack("<Q", len(values))]
-    fields.extend(_inbound(value) for value in values)
-    return b"".join(fields)
+    return _messages(key, parameters, tuple(map(_inbound, values)))
+
+
+def _messages(key: DelegateKey, parameters: bytes,
+              events: tuple[bytes, ...]) -> bytes:
+    return b"".join((pack("<II", 0, 0), key.instance, key.code_hash,
+                     _size(parameters), parameters, pack("<Q", len(events)),
+                     *events))
 
 
 def authenticate(token: str) -> bytes:
@@ -289,3 +310,69 @@ def decode_request(frame: bytes) -> ClientRequest:
     from ._native_requests import decode_request as read
 
     return read(frame)
+
+
+def _query_request(value: req.NodeQuery) -> bytes:
+    if value.kind == "diagnostics":
+        if not isinstance(value.config, Diagnostics):
+            raise ValueError("Supply the diagnostics configuration")
+        return diagnostics(value.config)
+    if value.config is not None:
+        raise ValueError("Only diagnostics accepts a configuration")
+    if value.kind == "connected_peers":
+        return connected_peers()
+    if value.kind == "subscription_info":
+        return subscription_info()
+    if value.kind == "neighbor_hosting":
+        return neighbor_hosting()
+    raise ValueError("Unknown node query")
+
+
+def encode_request(value: ClientRequest) -> bytes:
+    """Write a native request with its original flags and delegate fields."""
+    from .delegate_abi import encode_inbound
+
+    # A proxy must preserve even the flag pairs that builders disallow.
+    if isinstance(value, (req.Put, req.Get)):
+        flags: tuple[bool, ...] = (value.subscribe, value.blocking_subscribe)
+        if isinstance(value, req.Get):
+            flags = (value.fetch_contract, *flags)
+        if any(type(flag) is not bool for flag in flags):
+            raise ValueError("Expected Boolean request flags")
+        if isinstance(value, req.Get):
+            return _get(value.key, *flags)
+        fields = _put_fields(value.code, value.state, value.parameters,
+                             value.related)
+        return _put(fields, *flags)
+    if isinstance(value, req.Update):
+        if type(value.delta) is not bool:
+            raise ValueError("Expected a Boolean delta flag")
+        return update(value.key, value.data, code_hash=value.code_hash,
+                      delta=value.delta, extra_delta=value.extra_delta,
+                      related_to=value.related_to)
+    if isinstance(value, req.Subscribe):
+        return subscribe(value.key, value.summary)
+    if isinstance(value, req.Unsubscribe):
+        return unsubscribe(value.key)
+    if isinstance(value, req.RegisterDelegate):
+        return _register(value.code, value.parameters, value.cipher,
+                         value.nonce)
+    if isinstance(value, req.UnregisterDelegate):
+        return unregister(value.key)
+    if isinstance(value, req.ApplicationMessages):
+        events = tuple(map(encode_inbound, value.inbound))
+        return _messages(value.key, value.parameters, events)
+    if isinstance(value, req.Disconnect):
+        return disconnect(value.cause)
+    if isinstance(value, req.Authenticate):
+        return authenticate(value.token)
+    if isinstance(value, req.Close):
+        return close()
+    if isinstance(value, req.NodeQuery):
+        return _query_request(value)
+    if isinstance(value, req.StreamChunk):
+        for number in (value.stream_id, value.index, value.total):
+            wire._number(number)
+        header = pack("<IIII", 6, value.stream_id, value.index, value.total)
+        return header + _size(value.data) + value.data
+    raise TypeError("Expected a native client request")

@@ -99,7 +99,9 @@ class NativeRequestTests(unittest.TestCase):
             "hosting": req.NodeQuery("neighbor_hosting"),
         }
         for name, value in requests.items():
-            self.assertEqual(bincode.decode_request(FRAMES[name]), value)
+            decoded = bincode.decode_request(FRAMES[name])
+            self.assertEqual(decoded, value)
+            self.assertEqual(bincode.encode_request(decoded), FRAMES[name])
 
     def test_variants(self):
         for frame, expected in variants():
@@ -112,12 +114,29 @@ class NativeRequestTests(unittest.TestCase):
                 self.assertNotIn("cipher", repr(value))
                 self.assertNotIn("nonce", repr(value))
 
+    def test_registration(self):
+        cipher, nonce = bytes(range(32)), bytes(range(24))
+        for bad in (req.RegisterDelegate(CODE, PARAMS, cipher[:-1], nonce),
+                    req.RegisterDelegate(CODE, PARAMS, cipher, nonce + b"x"),
+                    req.NodeQuery("connected_peers", Diagnostics()),
+                    req.NodeQuery("diagnostics"),
+                    req.NodeQuery("unknown")):
+            with self.assertRaises(ValueError):
+                bincode.encode_request(bad)
+        with self.assertRaises(TypeError):
+            bincode.encode_request(b"bad")
+        frame = bincode.register(CODE, PARAMS)
+        self.assertEqual(frame[-56:], bytes(56))
+        self.assertEqual(bincode.encode_request(bincode.decode_request(frame)),
+                         frame)
+
     def test_chunk(self):
         payload = bincode.put(CODE, bytes(wire.CHUNK_SIZE))
         frames = list(wire.chunk_request(payload, 2**32 - 1, native=True))
         buffer = wire.ReassemblyBuffer()
         for index in (1, 0):
             chunk = bincode.decode_request(frames[index])
+            self.assertEqual(bincode.encode_request(chunk), frames[index])
             self.assertEqual(chunk.stream_id, 2**32 - 1)
             self.assertEqual((chunk.index, chunk.total), (index, 2))
             complete = buffer.receive_chunk(chunk.stream_id, chunk.index,
@@ -164,5 +183,6 @@ class NativeRequestTests(unittest.TestCase):
                 ["cargo", "run", "--quiet"], cwd=root,
                 input=json.dumps(list(map(list, frames))).encode())
         for data, value in zip(json.loads(output), expected, strict=True):
-            self.assertEqual(bincode.decode_request(bytes(data)), value)
-            self.assertEqual(bincode.encode_request(value), bytes(data))
+            received = bincode.decode_request(bytes(data))
+            self.assertEqual(received, value)
+            self.assertEqual(bincode.encode_request(received), bytes(data))
