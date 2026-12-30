@@ -176,6 +176,34 @@ Read event details with these methods.
   since the Unix epoch or -1 if unavailable.
 - `ctx.event_context()` returns the event's context or empty bytes.
   The node can replace this field. Do not use it as an identity.
+- `ctx.event_processed()` returns the incoming application message's
+  `processed` flag. It returns `False` for other events.
+
+## Send a context with an application reply
+
+Set the context of each reply separately. All three Python backends
+accept a second positional argument or `context=`. Use bytes for both
+the payload and the context. The context must contain fewer than 409600
+bytes. The delegate rejects a larger context before it constructs the
+message.
+
+```python
+def process(data, params, ctx, event):
+    if event != b"application":
+        return None
+    original = ctx.event_context()
+    if ctx.event_processed():
+        return None
+    ctx.reply(b"first", context=original)
+    ctx.reply(b"second", b"second-id")
+    return None
+```
+
+Each outgoing application message has `processed=True`. A byte return
+and a one-argument `reply` both use an empty context. A reply context
+does not change the delegate's working context. Core can replace context
+when it routes the batch. The compiled guest tests check the messages
+before Core processes them.
 
 ## Send requests
 
@@ -184,7 +212,7 @@ An incorrect ID length causes a delegate error.
 
 | Statement | Effect |
 | --- | --- |
-| `ctx.reply(data)` | Add one application reply |
+| `ctx.reply(data, context)` | Add an application reply with optional context |
 | `ctx.context_updated(data)` | Emit a context update |
 | `ctx.send_delegate(key, data)` | Send to a 64-byte delegate key |
 | `ctx.ask(12, b"Choose", b"yes", b"no")` | Request input with a 32-bit unsigned ID, UTF-8 prompt and optional answers |
