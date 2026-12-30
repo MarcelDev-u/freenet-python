@@ -38,6 +38,7 @@ def _requests(tree: ast.Module, package: str):
 def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
     """Read each dependency once. Never run its package initializer."""
     found: dict[str, tuple[str, bool]] = {}
+    modules = {"": (tree, False)}
     todo = list(_requests(tree, ""))
     remaining = 2 ** 20
     while todo:
@@ -93,16 +94,21 @@ def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
                 source = file.read()
             found[name] = source, bool(paths)
             package = name if paths else name.rpartition(".")[0]
-            todo.extend(_requests(ast.parse(source, str(path)), package))
+            parsed = ast.parse(source, str(path))
+            modules[name] = parsed, bool(paths)
+            todo.extend(_requests(parsed, package))
         if paths:
             for child in children:
                 key = f"{module}.{child}"
                 if key not in found and PathFinder.find_spec(key, paths):
                     todo.append((key, ()))
     if "freenet.serde" in found:
-        for name, (source, package_flag) in found.items():
-            if name != "freenet" and not name.startswith("freenet."):
-                found[name] = _serde_build.lower(source, True), package_flag
+        selected = _serde_build.records(modules)
+        for name in modules:
+            if name:
+                source, package_flag = found[name]
+                body = _serde_build.lower(source, selected.get(name, set()))
+                found[name] = body, package_flag
         if ("JsonEncoder" in ast.unparse(tree)
                 or any("JsonEncoder" in body for name, (body, _) in
                        found.items() if not name.startswith("freenet."))):
