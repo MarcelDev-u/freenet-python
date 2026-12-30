@@ -41,8 +41,16 @@ async def exercise(url, code, delegate):
             await writer[key].delta(bytes([42]))
             await asyncio.wait_for(wait_for_flag(sub, key, 42), 10)
             check.assertTrue(await sub.unsubscribe())
-        state = await client[key].read()
-        check.assertEqual((state[7], state[42]), (1, 1))
+        repeated = await client.deploy(code, bytes(256), parameters=params)
+        check.assertEqual(repeated.key, key)
+        async with client.put_and_subscribe(
+                code, bytes(256), parameters=params) as sub:
+            check.assertEqual(sub.initial.key, key)
+            await writer[key].delta(bytes([99]))
+            await asyncio.wait_for(wait_for_flag(sub, key, 99), 10)
+            check.assertTrue(await sub.unsubscribe())
+        state = await repeated.read()
+        check.assertEqual((state[7], state[42], state[99]), (1, 1, 1))
         async with Node(url) as node:
             async with aclosing(node.state_chunks(key)) as parts:
                 result = b"".join([part async for part in parts])

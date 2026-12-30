@@ -23,8 +23,6 @@ It also supports the native query and stream formats of freenet-stdlib
 | Handle native node errors | `docs/errors.md` |
 | Build Python or Rust contracts and delegates | `docs/wasm.md` |
 
-Use `freenet-async init maximum --backend static` to create a Python contract.
-Run `freenet-async build maximum --profile size -o maximum.wasm` to compile it.
 Both Python backends support a subset of Python and need Rust to build.
 Rust is optional if you already have compiled modules.
 
@@ -218,7 +216,7 @@ Replace 18759 with the WebSocket port of your local test node.
 python -m tests.live --port 18759
 ```
 
-This checks deployment, code retrieval, deltas, notifications, explicit
+This checks initial and repeat deployment, code retrieval, deltas, notifications, explicit
 removal of subscriptions, native state reads and delegate messages.
 It does not test propagation between peers. Local mode can reject node
 diagnostics. See `check.yml.example` for fixture generation commands.

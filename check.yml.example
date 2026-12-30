@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ['3.10', '3.12', '3.14']
+        python: ['3.10', '3.11', '3.12', '3.14']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,8 +17,12 @@ jobs:
       - run: flake8
       - run: python -m unittest discover
       - run: python -m build
+      - run: python tools/check_dist.py dist
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm install --ignore-scripts --no-save @freenetorg/freenet-stdlib@0.4.0
       - run: node tests/reference.cjs | diff - tests/reference.json
+      - run: node tests/related.cjs | diff - tests/related.json
+      - run: |
+          node tests/delegate.cjs | diff - <(python -c 'from tests.test_delegates import FRAME; print(FRAME.hex())')
