@@ -1,4 +1,6 @@
-"""Write FlatBuffers host messages for a client, proxy or test."""
+"""Read and write FlatBuffers host messages for a client, proxy or test."""
+
+from dataclasses import replace
 
 from . import wire
 from .bincode import SubscribeResponse
@@ -6,7 +8,8 @@ from .delegates import (
     ApplicationMessage, ContextUpdated, DelegateKey, DelegateResponse,
     Outbound, RequestUserInput, _key,
 )
-from .wire import ContractNotFound, Response, _Request
+from .wasm import WrappedContract
+from .wire import ContractKey, ContractNotFound, Response, _Request
 
 
 def error(message: str) -> bytes:
@@ -92,3 +95,46 @@ def encode(value: Response | ContractNotFound) -> bytes:
                       else True)
         return b.contract(6, b.table(target, flags=(subscribed,)))
     raise ValueError("Unknown contract response")
+
+
+def decode(frame: bytes) -> Response:
+    """Retain the reported code hash and negative subscription replies."""
+    tag, body = wire._envelope(frame)
+    if tag != 1 or body.scalar(0) in (5, 7):
+        return wire._response(tag, body)
+    value = body.table(1)
+    key = value.table(0)
+    digest = key.vector(1) if key.field(1) else None
+    if digest is not None and len(digest) != 32:
+        raise wire.ProtocolError("Invalid reported code hash")
+    if body.scalar(0) == 6:
+        return SubscribeResponse("subscribe", key.table(0).instance(),
+                                 code_hash=digest,
+                                 subscribed=bool(value.scalar(1)))
+    reply = wire._response(tag, body)
+    if digest is None or reply.code_hash is not None:
+        return reply
+    return replace(reply, code_hash=digest)
+
+
+def unwrap_put(reply: Response) -> ContractKey:
+    """Return a full key from a PUT acknowledgment."""
+    if reply.kind != "put":
+        raise ValueError("Expected a PUT response")
+    if reply.key is None or reply.code_hash is None:
+        raise ValueError("Expected a complete contract key")
+    return ContractKey(reply.key, reply.code_hash)
+
+
+def unwrap_get(reply: Response) -> tuple[bytes, WrappedContract | None]:
+    """Return the raw GET state and any contract sent with it."""
+    if reply.kind != "get":
+        raise ValueError("Expected a GET response")
+    if reply.code is None:
+        return reply.data, None
+    contract = WrappedContract(reply.code, reply.parameters or b"")
+    if contract.key.instance != reply.key or (
+            reply.code_hash is not None and
+            contract.key.code_hash != reply.code_hash):
+        raise ValueError("Contract code or parameters do not match key")
+    return reply.data, contract
