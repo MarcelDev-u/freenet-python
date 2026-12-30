@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from freenet import BincodeEncoder, JsonEncoder
-from freenet.serde import I128, Option, Some, U8
+from freenet.serde import I16, I128, Option, Some, U8
 from tests.test_guest_serde import build, process
 from tests.test_serde import CRATE
 
@@ -21,6 +21,18 @@ class Record:
 
 DUPLICATES = (2).to_bytes(8, "little") + bytes([4, 1, 4, 9])
 CASES = [
+    (b'\x08{"-0":7}', b'{"0":7}'),
+    (b'\x08{"-0":7,"0":2}', b'{"0":2}'),
+    (b'\x09{"-0":7}', b"reject"),
+    (b'\x08{"\\u0031":7}', b"reject"),
+    (b'\x09{"\\u0031":7}', b"reject"),
+    (b'\x01{"\\u0031":7}', b'{"1":7}'),
+    (b'\x0a{"tr\\u0075e":7}', b"reject"),
+    (b'\x02{"value":1,"extra":1e400}', b'{"value":1}'),
+    (b'\x02{"val\\u0075e":1,"extra":[{"a":-1e400}]}', b'{"value":1}'),
+    (b'\x02{"value":1,"extra":1e+}', b"reject"),
+    (b'\x02{"value":1e400}', b"reject"),
+    (b'\x01{"a":1e400,"a":7}', b"reject"),
     (b'\x02{"value":1,"extra":2,"extra":3}', b'{"value":1}'),
     (b'\x02{"value":1,"extra":2,"extra":3,"value":1}', b"reject"),
     (b"\x06" + DUPLICATES, (1).to_bytes(8, "little") + bytes([4, 9])),
@@ -38,7 +50,7 @@ CASES = [
 GUEST = """
 from dataclasses import dataclass
 from freenet import BincodeEncoder, JsonEncoder
-from freenet.serde import I128, Option, Some, U8
+from freenet.serde import I16, I128, Option, Some, U8
 
 @dataclass
 class Record:
@@ -53,6 +65,9 @@ codecs = [
     JsonEncoder(Option[type(None)], compatibility="rust"),
     BincodeEncoder(dict[U8, U8], compatibility="rust"),
     JsonEncoder(I128, compatibility="rust"),
+    JsonEncoder(dict[I128, U8], compatibility="rust"),
+    JsonEncoder(dict[I16, U8], compatibility="rust"),
+    JsonEncoder(dict[bool, U8], compatibility="rust"),
 ]
 
 def process(data):
@@ -97,6 +112,9 @@ fn main() {
                 C::serialize(&C::deserialize(data).unwrap()).unwrap()
             }
             7 => json::<i128>(data),
+            8 => json::<Map<i128, u8>>(data),
+            9 => json::<Map<i16, u8>>(data),
+            10 => json::<Map<bool, u8>>(data),
             _ => unreachable!(),
         };
         replies.push(result);
@@ -128,6 +146,9 @@ class CompatibilityTests(unittest.TestCase):
             JsonEncoder(Option[type(None)], compatibility="rust"),
             BincodeEncoder(dict[U8, U8], compatibility="rust"),
             JsonEncoder(I128, compatibility="rust"),
+            JsonEncoder(dict[I128, U8], compatibility="rust"),
+            JsonEncoder(dict[I16, U8], compatibility="rust"),
+            JsonEncoder(dict[bool, U8], compatibility="rust"),
         ]
         for frame, expected in CASES:
             codec = codecs[frame[0]]
