@@ -1,0 +1,306 @@
+"""Use Rust bincode 1 with an explicit Python schema."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields, is_dataclass
+from enum import Enum
+from struct import Struct
+from types import NoneType, UnionType
+from typing import (
+    Annotated, Any, Generic, TypeVar, Union, get_args, get_origin,
+    get_type_hints,
+)
+
+
+U8 = Annotated[int, "u8"]
+U16 = Annotated[int, "u16"]
+U32 = Annotated[int, "u32"]
+U64 = Annotated[int, "u64"]
+U128 = Annotated[int, "u128"]
+I8 = Annotated[int, "i8"]
+I16 = Annotated[int, "i16"]
+I32 = Annotated[int, "i32"]
+I64 = Annotated[int, "i64"]
+I128 = Annotated[int, "i128"]
+F32 = Annotated[float, "f32"]
+F64 = Annotated[float, "f64"]
+Char = Annotated[str, "char"]
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class Fixed:
+    """Use a fixed array without a length prefix."""
+
+    length: int
+
+    def __post_init__(self):
+        if type(self.length) is not int or self.length < 0:
+            raise ValueError("Supply a nonnegative array length")
+
+
+class Variants:
+    """List the dataclass variants in Rust declaration order."""
+
+    def __init__(self, *types: type):
+        if not types or len(set(types)) != len(types):
+            raise ValueError("Supply distinct variants")
+        self.types = types
+
+
+class _Plan:
+    def __init__(self, kind: str, data: Any = None):
+        self.kind = kind
+        self.data = data
+
+
+def _plan(schema: Any, records: dict[type, _Plan]) -> _Plan:
+    origin = get_origin(schema)
+    args = get_args(schema)
+
+    def child(t):
+        return _plan(t, records)
+
+    if origin is Annotated and len(args) == 2:
+        base, tag = args
+        if base is int and tag in (
+                "u8", "u16", "u32", "u64", "u128",
+                "i8", "i16", "i32", "i64", "i128"):
+            return _Plan("integer", (int(tag[1:]) // 8, tag[0] == "i"))
+        if base is float and tag in ("f32", "f64"):
+            return _Plan("float", Struct("<f" if tag == "f32" else "<d"))
+        if base is str and tag == "char":
+            return _Plan("char")
+        if isinstance(tag, Fixed):
+            if base is bytes:
+                return _Plan("bytes", tag.length)
+            if get_origin(base) is list and get_args(base):
+                return _Plan("list", (child(get_args(base)[0]), tag.length))
+        if isinstance(tag, Variants):
+            if not all(is_dataclass(t) and issubclass(t, base)
+                       for t in tag.types):
+                raise TypeError("Use dataclass variants of the base class")
+            return _Plan("variants", (tag.types, tuple(map(child, tag.types))))
+    if schema in (bool, bytes, str, NoneType):
+        return _Plan(schema.__name__)
+    if origin in (Union, UnionType) and len(args) == 2 and NoneType in args:
+        return _Plan("option", child(next(t for t in args if t != NoneType)))
+    if origin is list and len(args) == 1:
+        return _Plan("list", (child(args[0]), None))
+    if origin is dict and len(args) == 2:
+        return _Plan("map", (child(args[0]), child(args[1])))
+    if origin is tuple and Ellipsis not in args:
+        return _Plan("tuple", tuple(map(child, args)))
+    if isinstance(schema, type) and issubclass(schema, Enum):
+        values = tuple(schema)
+        if not values or len(schema.__members__) != len(values):
+            raise TypeError("Use distinct enum members")
+        return _Plan("enum", (schema, values))
+    if isinstance(schema, type) and is_dataclass(schema):
+        if schema in records:
+            return records[schema]
+        plan = records[schema] = _Plan("record")
+        hints = get_type_hints(schema, include_extras=True)
+        if not all(f.init for f in fields(schema)):
+            raise TypeError("All dataclass fields must use init=True")
+        plan.data = (schema, [(f.name, child(hints[f.name]))
+                              for f in fields(schema)])
+        return plan
+    raise TypeError(f"Unsupported schema {schema!r}. Specify numeric widths.")
+
+
+class _Budget:
+    def __init__(self, items: int):
+        self.remaining = items
+
+    def reserve(self, count: int) -> None:
+        if count > self.remaining:
+            raise ValueError("Bincode item limit exceeded")
+        self.remaining -= count
+
+
+class _Writer(_Budget):
+    def __init__(self, limit: int, items: int):
+        super().__init__(items)
+        self.limit = limit
+        self.data = bytearray()
+
+    def add(self, data: bytes) -> None:
+        if len(data) > self.limit - len(self.data):
+            raise ValueError("Bincode byte limit exceeded")
+        self.data.extend(data)
+
+    def length(self, count: int, fixed: int | None = None) -> None:
+        if fixed is None:
+            self.add(count.to_bytes(8, "little"))
+        elif count != fixed:
+            raise ValueError("Incorrect array length")
+
+    def write(self, plan: _Plan, value: Any, depth: int) -> None:
+        if depth <= 0:
+            raise ValueError("Bincode depth limit exceeded")
+        kind, data = plan.kind, plan.data
+
+        def expect(cls):
+            if type(value) is not cls:
+                raise TypeError(f"Expected {cls.__name__} for {kind}")
+
+        def child(item, obj):
+            self.write(item, obj, depth - 1)
+
+        if kind == "integer":
+            expect(int)
+            width, signed = data
+            self.add(value.to_bytes(width, "little", signed=signed))
+        elif kind == "float":
+            expect(float)
+            self.add(data.pack(value))
+        elif kind == "bool":
+            expect(bool)
+            self.add(bytes([value]))
+        elif kind == "NoneType":
+            expect(NoneType)
+        elif kind == "option":
+            self.add(bytes([value is not None]))
+            if value is not None:
+                child(data, value)
+        elif kind == "char":
+            expect(str)
+            if len(value) != 1:
+                raise ValueError("Supply one Unicode character")
+            self.add(value.encode())
+        elif kind in ("bytes", "str"):
+            expect(bytes if kind == "bytes" else str)
+            raw = value if kind == "bytes" else value.encode()
+            self.length(len(raw), data)
+            self.add(raw)
+        elif kind == "list":
+            expect(list)
+            item, fixed = data
+            self.reserve(len(value))
+            self.length(len(value), fixed)
+            for obj in value:
+                child(item, obj)
+        elif kind == "map":
+            expect(dict)
+            self.reserve(len(value))
+            self.length(len(value))
+            for key, obj in value.items():
+                child(data[0], key)
+                child(data[1], obj)
+        elif kind == "tuple":
+            expect(tuple)
+            for item, obj in zip(data, value, strict=True):
+                child(item, obj)
+        elif kind == "enum":
+            expect(data[0])
+            self.add(data[1].index(value).to_bytes(4, "little"))
+        elif kind == "variants":
+            index = data[0].index(type(value))
+            self.add(index.to_bytes(4, "little"))
+            child(data[1][index], value)
+        else:
+            expect(data[0])
+            for name, item in data[1]:
+                child(item, getattr(value, name))
+
+
+class _Reader(_Budget):
+    def __init__(self, data: bytes, items: int):
+        super().__init__(items)
+        self.data = data
+        self.pos = 0
+
+    def take(self, n: int) -> bytes:
+        if n > len(self.data) - self.pos:
+            raise ValueError("Incomplete bincode value")
+        self.pos += n
+        return self.data[self.pos - n:self.pos]
+
+    def number(self, width: int = 8, signed: bool = False) -> int:
+        return int.from_bytes(self.take(width), "little", signed=signed)
+
+    def read(self, plan: _Plan, depth: int) -> Any:
+        if depth <= 0:
+            raise ValueError("Bincode depth limit exceeded")
+        kind, data = plan.kind, plan.data
+
+        def child(item):
+            return self.read(item, depth - 1)
+
+        if kind == "integer":
+            return self.number(*data)
+        if kind == "float":
+            return data.unpack(self.take(data.size))[0]
+        if kind == "NoneType":
+            return None
+        if kind in ("bool", "option"):
+            tag = self.number(1)
+            if tag > 1:
+                raise ValueError(f"Invalid {kind} tag")
+            if kind == "bool":
+                return bool(tag)
+            return child(data) if tag else None
+        if kind == "char":
+            lead = self.take(1)
+            n = sum(lead[0] >= mark for mark in (0xc0, 0xe0, 0xf0))
+            return (lead + self.take(n)).decode()
+        if kind in ("bytes", "str"):
+            raw = self.take(self.number() if data is None else data)
+            return raw if kind == "bytes" else raw.decode()
+        if kind == "list":
+            item, fixed = data
+            count = self.number() if fixed is None else fixed
+            self.reserve(count)
+            return [child(item) for _ in range(count)]
+        if kind == "map":
+            length = self.number()
+            self.reserve(length)
+            result = {}
+            for _ in range(length):
+                key = child(data[0])
+                if key in result:
+                    raise ValueError("Duplicate map key")
+                result[key] = child(data[1])
+            return result
+        if kind == "tuple":
+            return tuple(map(child, data))
+        if kind in ("enum", "variants"):
+            index = self.number(4)
+            if index >= len(data[1]):
+                raise ValueError("Invalid enum tag")
+            entry = data[1][index]
+            return entry if kind == "enum" else child(entry)
+        return data[0](**{name: child(item) for name, item in data[1]})
+
+
+class BincodeEncoder(Generic[T]):
+    """Encode and decode one complete value with a trusted schema."""
+
+    def __init__(self, schema: type[T], *, max_bytes: int = 64 * 1024**2,
+                 max_items: int = 1_000_000, max_depth: int = 64):
+        if not all(type(n) is int and n >= 0
+                   for n in (max_bytes, max_items, max_depth)):
+            raise ValueError("Use nonnegative integer limits")
+        if not 1 <= max_depth <= 128:
+            raise ValueError("Supply a depth from 1 to 128")
+        self._schema = _plan(schema, {})
+        self._bytes = max_bytes
+        self._items = max_items
+        self._depth = max_depth
+
+    def encode(self, value: T) -> bytes:
+        writer = _Writer(self._bytes, self._items)
+        writer.write(self._schema, value, self._depth)
+        return bytes(writer.data)
+
+    def decode(self, data: bytes) -> T:
+        if not isinstance(data, bytes):
+            raise TypeError("Supply bytes")
+        if len(data) > self._bytes:
+            raise ValueError("Bincode byte limit exceeded")
+        reader = _Reader(data, self._items)
+        value = reader.read(self._schema, self._depth)
+        if reader.pos != len(data):
+            raise ValueError("Unexpected trailing bytes")
+        return value
