@@ -1,0 +1,67 @@
+# Use typed contract components
+
+Use `freenet.typed.Contract` for named components with different state,
+summary and delta formats. Use [Model](models.md) for a fixed record with
+built-in merge rules. A typed contract uses PocketPy. Run the complete
+[example](../tests/test_typed.py) with `python -m tests.live_typed` and
+FREENET_TEST_URL set to a disposable local node.
+
+```python
+from freenet.typed import Codec, Contract, Field
+
+
+def encode(number):
+    return bytes([number])
+
+
+def decode(data):
+    if len(data) != 1:
+        raise ValueError("Supply one byte")
+    return data[0]
+
+
+number = Codec(encode, decode)
+
+
+class Maximum:
+    def validate(self, value, ctx):
+        return value <= ctx.parameters
+
+    def merge(self, value, changes, ctx):
+        for change in changes:
+            if change.has_state:
+                value = max(value, change.state)
+            if change.has_delta:
+                value = max(value, change.delta)
+        return value
+
+    def summarize(self, value, ctx):
+        return value
+
+    def delta(self, value, known, ctx):
+        return value if known is None or value > known else 0
+
+
+field = Field(Maximum(), number)
+model = Contract({"a": field, "b": field}, parameters=number)
+```
+
+Define the four top-level hooks in the example. Forward their arguments
+to the corresponding methods on the model. Build with `--backend auto`.
+On the client use `codec=model.state` for deployment, reads and writes.
+Send a delta with `await item.delta(model.delta.encode({"a": 4, "b": 7}))`.
+
+- Field order determines the wire format. Each field uses a four-byte
+  little-endian length and the encoded bytes.
+- Supply optional `summary=` and `delta=` codecs to Field. Both default
+  to the state codec. Use `model.summary` and `model.delta` on the client.
+- Each component sees the original decoded record in `ctx.record` and
+  decoded contract parameters in `ctx.parameters`. Treat these as read-only.
+- Local changes contain the component's decoded state and delta. The flags
+  distinguish absent fields from a value that decodes to None. For an
+  empty delta the SDK gives each delta decoder empty bytes.
+- Use `related={key: (state_codec, delta_codec)}` on Contract to accept
+  related updates. All components receive these in batch order. Check
+  `change.related_to` before using the data. Unknown keys fail the update.
+- A component can return `freenet.guest.requires(key)` from merge. This
+  stops the entire update until Core supplies the requested dependency.
