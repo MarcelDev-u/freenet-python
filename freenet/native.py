@@ -12,7 +12,7 @@ from .transport import ClientConnection
 from .transport import State
 
 from .node import Node
-from .streaming import payloads
+from .streaming import StreamHeader, _Inbox, _Reply
 from .transport import DEFAULT_URL, TransportError, _network, deadline
 from .wire import CHUNK_SIZE, CHUNK_THRESHOLD, MAX_CHUNKS, ProtocolError
 
@@ -33,16 +33,57 @@ def _frames(data: bytes, stream_id: int) -> Iterator[bytes]:
         yield pack("<IIIIQ", 6, stream_id, index, total, len(part)) + part
 
 
+class NativeStream:
+    """Read one reply. Use a separate handle for each concurrent reader."""
+
+    def __init__(self, session: NativeSession, reply: _Reply):
+        self._session = session
+        self._reply = reply
+        self._parts = session._consume(reply)
+
+    @property
+    def header(self) -> StreamHeader | None:
+        return self._reply.header
+
+    @property
+    def stream_id(self) -> int | None:
+        return self._reply.stream_id
+
+    @property
+    def total_bytes(self) -> int | None:
+        return self.header.total_bytes if self.header else None
+
+    def __aiter__(self) -> NativeStream:
+        return self
+
+    async def __anext__(self) -> bytes:
+        return await anext(self._parts)
+
+    async def assemble(self) -> bytes:
+        """Read all remaining bytes from this reply."""
+        return b"".join([part async for part in self])
+
+    async def aclose(self) -> None:
+        """Abort the connection if this reply is incomplete."""
+        await self._parts.aclose()
+        if self._reply in self._session._inbox.active:
+            await self._session._abort()
+
+
 class NativeSession:
-    """Use one reader. The caller must match replies with requests."""
+    """Claim one reply at a time. Match each reply to its request."""
 
     def __init__(self, url: str = DEFAULT_URL, *, token: str | None = None,
                  timeout: float = 30, max_size: int = 64 * 1024 * 1024):
         self._node = Node(url, token=token, timeout=timeout, max_size=max_size)
+        # Account for the native header or chunk envelope on the socket.
+        self._node._max_size = max(89, max_size + 28)
         self._ws: ClientConnection | None = None
         self._started = False
         self._lock = asyncio.Lock()
         self._reading = False
+        self._read_lock = asyncio.Lock()
+        self._inbox = _Inbox(max_size)
         self._next_id = 0
 
     async def __aenter__(self) -> NativeSession:
@@ -66,6 +107,7 @@ class NativeSession:
 
     async def _abort(self) -> None:
         self._ws = None
+        self._inbox.clear()
         await self._node.aclose()
 
     async def send(self, request: T, *,
@@ -95,31 +137,78 @@ class NativeSession:
             with _network():
                 return await self._socket().recv()
 
+    async def _wait(self, reply: _Reply | None = None) -> None:
+        def ready() -> bool:
+            self._socket()
+            if reply is None:
+                return bool(self._inbox.waiting)
+            return bool(reply.parts) or reply.complete
+
+        while not ready():
+            async with self._read_lock:
+                # A different reader can receive this reply before the lock.
+                if not ready():
+                    frame = await self._receive()
+                    self._socket()
+                    self._inbox.push(frame)
+
+    async def _claim(self) -> NativeStream:
+        self._socket()
+        try:
+            await self._wait()
+            return NativeStream(self, self._inbox.waiting.popleft())
+        except BaseException:
+            await self._abort()
+            raise
+
+    async def next_stream(self) -> NativeStream:
+        """Claim the next reply in order of its first frame."""
+        if self._reading:
+            raise RuntimeError("A native read is in progress")
+        self._reading = True
+        try:
+            return await self._claim()
+        finally:
+            self._reading = False
+
     async def recv_stream(self) -> AsyncGenerator[bytes, None]:
         """Yield one serialized success result. Buffer errors for decoding."""
         if self._reading:
             raise RuntimeError("A native read is in progress")
-        self._socket()
         self._reading = True
+        try:
+            async with aclosing(await self._claim()) as stream:
+                async for part in stream:
+                    yield part
+        finally:
+            self._reading = False
+
+    async def _consume(self, reply: _Reply) -> AsyncGenerator[bytes, None]:
         complete = False
         try:
             prefix = bytearray()
             result = None
-            parts = payloads(self._receive, self._node._max_size, raw=True)
-            async with aclosing(parts):
-                async for part in parts:
-                    if result == 0:
-                        yield part
-                        continue
+            while True:
+                await self._wait(reply)
+                if not reply.parts:
+                    break
+                part = self._inbox.pop(reply)
+                if result == 0:
+                    yield part
+                    continue
+                if result == 1 or len(prefix) + len(part) < 8:
                     prefix.extend(part)
-                    if len(prefix) < 8:
-                        continue
-                    result, tag = unpack_from("<II", prefix)
-                    if result > 1 or (result == 0 and tag > 3):
-                        raise ProtocolError("Invalid native response tag")
-                    if result == 0:
-                        yield bytes(prefix)
-                        prefix.clear()
+                    continue
+                if prefix:
+                    part = bytes(prefix) + part
+                    prefix.clear()
+                result, tag = unpack_from("<II", part)
+                if result > 1 or (result == 0 and tag > 3):
+                    raise ProtocolError("Invalid native response tag")
+                if result == 0:
+                    yield part
+                else:
+                    prefix.extend(part)
             if result is None:
                 raise ProtocolError("Incomplete native response")
             if result == 1:
@@ -129,8 +218,9 @@ class NativeSession:
                 raise error
             complete = True
         finally:
-            self._reading = False
-            if not complete:
+            if complete:
+                self._inbox.active.discard(reply)
+            else:
                 await self._abort()
 
     async def recv(self, *,

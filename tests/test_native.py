@@ -9,11 +9,16 @@ from websockets.asyncio.server import serve
 
 from freenet import NativeSession, NodeError, ProtocolError, TransportError
 from freenet.native import _frames
+from tests.test_bincode import FRAMES
 from freenet.wire import CHUNK_THRESHOLD
 
 QUERY = pack("<II", 4, 0)
 PEERS = pack("<IIIQ", 0, 2, 0, 0)
 OK = pack("<II", 0, 3)
+
+
+def block(number, data):
+    return pack("<IIIIIQ", 0, 4, number, 0, 1, len(data)) + data
 
 
 def chunks(data):
@@ -30,6 +35,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.stop)
         port = self.server.sockets[0].getsockname()[1]
         url = f"ws://127.0.0.1:{port}?encodingProtocol=flatbuffers"
+        self.url = url
         self.session = NativeSession(url, timeout=1)
 
     async def stop(self):
@@ -82,12 +88,121 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(_frames(data[:-1], 0)), [data[:-1]])
 
     async def test_get_stream(self):
-        meta = pack("<IIIQI", 0, 5, 1, len(OK), 0)
-        self.events = [meta + bytes(64) + b"\1", *chunks(OK)]
+        self.events = [FRAMES["get_header"], FRAMES["get_chunk"]]
         async with self.session as session:
             await session.send(QUERY)
-            parts = [part async for part in session.recv_stream()]
-            self.assertEqual(b"".join(parts), OK)
+            stream = await session.next_stream()
+            self.assertEqual(stream.stream_id, 7)
+            self.assertEqual(stream.total_bytes, len(FRAMES["fetched"]))
+            self.assertEqual(stream.header.content, "get")
+            self.assertEqual(stream.header.key, FRAMES["fetched"][12:44])
+            self.assertEqual(stream.header.code_hash, FRAMES["fetched"][44:76])
+            self.assertTrue(stream.header.includes_contract)
+            self.assertEqual(await stream.assemble(), FRAMES["fetched"])
+
+    async def test_independent_streams(self):
+        first, last = chunks(PEERS)
+        self.events = [first, FRAMES["raw_header"], OK, block(9, OK), last]
+        async with self.session as session:
+            await session.send(QUERY)
+            peers = await session.next_stream()
+            self.assertIsNone(peers.header)
+            self.assertEqual(peers.stream_id, 1)
+            raw = await session.next_stream()
+            self.assertEqual(raw.header.content, "raw")
+            self.assertIsNone(raw.header.key)
+            self.assertEqual(await raw.assemble(), OK)
+            short = await session.next_stream()
+            self.assertIsNone(short.stream_id)
+            self.assertEqual(await short.assemble(), OK)
+            self.assertEqual(await peers.assemble(), PEERS)
+
+    async def test_concurrent_consumers(self):
+        first, last = chunks(PEERS)
+        self.events = [first, FRAMES["get_header"], FRAMES["get_chunk"], last]
+        async with self.session as session:
+            await session.send(QUERY)
+            a = await session.next_stream()
+            b = await session.next_stream()
+            results = await asyncio.gather(a.assemble(), b.assemble())
+            self.assertEqual(results, [PEERS, FRAMES["fetched"]])
+
+    async def test_interleaving_in_order(self):
+        first, last = chunks(PEERS)
+        self.events = [first, block(2, OK), pack("<II", 1, 4), OK, last]
+        async with self.session as session:
+            await session.send(QUERY)
+            self.assertEqual(await session.recv(), PEERS)
+            self.assertEqual(await session.recv(), OK)
+            with self.assertRaises(NodeError):
+                await session.recv()
+            self.assertEqual(await session.recv(), OK)
+
+    async def test_invalid_key(self):
+        header = bytearray(FRAMES["get_header"])
+        header[26] ^= 1
+        self.events = [bytes(header), FRAMES["get_chunk"]]
+        async with self.session as session:
+            await session.send(QUERY)
+            with self.assertRaisesRegex(ProtocolError, "metadata"):
+                await session.recv()
+
+    async def test_pending_limit(self):
+        self.events = [FRAMES["raw_header"]] + [OK] * 8
+        async with self.session as session:
+            await session.send(QUERY)
+            with self.assertRaisesRegex(ProtocolError, "Too many"):
+                await session.recv()
+            self.assertEqual(session._inbox.buffered, 0)
+            self.assertFalse(session._inbox.active)
+
+    async def test_envelope_limit(self):
+        self.events = [FRAMES["raw_header"], block(9, OK)]
+        async with NativeSession(self.url, max_size=len(OK)) as session:
+            await session.send(QUERY)
+            self.assertEqual(await session.recv(), OK)
+
+    async def test_timeout_after_header(self):
+        self.events = [FRAMES["raw_header"]]
+        async with self.session as session:
+            await session.send(QUERY)
+            stream = await session.next_stream()
+            with self.assertRaises(asyncio.TimeoutError):
+                await stream.assemble()
+            with self.assertRaises(TransportError):
+                await session.send(QUERY)
+
+    async def test_byte_limit(self):
+        self.events = [FRAMES["raw_header"], PEERS, PEERS]
+        async with NativeSession(self.url, max_size=30) as session:
+            await session.send(QUERY)
+            with self.assertRaisesRegex(ProtocolError, "buffer"):
+                await session.recv()
+            with self.assertRaises(TransportError):
+                await session.next_stream()
+
+    async def test_close_unread(self):
+        self.events = [FRAMES["raw_header"]]
+        async with self.session as session:
+            await session.send(QUERY)
+            stream = await session.next_stream()
+            await stream.aclose()
+            with self.assertRaises(TransportError):
+                await session.recv()
+
+    async def test_cancel_handle(self):
+        self.events = [FRAMES["raw_header"], FRAMES["get_header"]]
+        async with self.session as session:
+            await session.send(QUERY)
+            a = await session.next_stream()
+            b = await session.next_stream()
+            task = asyncio.create_task(a.assemble())
+            await asyncio.sleep(0)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            with self.assertRaises(TransportError):
+                await b.assemble()
 
     async def test_bad_header(self):
         self.events = [pack("<IIIQI", 0, 5, 1, 8, 0) + bytes(64) + b"\2"]
