@@ -4,10 +4,12 @@ from _sdk_bincode import atom, convert, text
 from long_v1 import long
 
 from freenet import serde
+from freenet._json_codec import map_or_record
 
 
 class Reader:
-    def __init__(self, data):
+    def __init__(self, data, rust):
+        self.rust = rust
         self.data = data
         self.pos = 0
 
@@ -39,21 +41,27 @@ class Reader:
             return self.string()
         if c == 91 or c == 123:
             self.pos += 1
-            result = [] if c == 91 else {}
+            result = [] if c == 91 or self.rust else {}
             if self.peek() != c + 2:
                 while True:
                     if c == 91:
                         result.append(self.read(depth - 1))
                     else:
                         key = self.string()
-                        serde._check(key not in result and self.peek() == 58)
+                        serde._check(self.peek() == 58)
                         self.pos += 1
-                        result[key] = self.read(depth - 1)
+                        if self.rust:
+                            result.append((key, self.read(depth - 1)))
+                        else:
+                            serde._check(key not in result)
+                            result[key] = self.read(depth - 1)
                     if self.peek() != 44:
                         break
                     self.pos += 1
             serde._check(self.peek() == c + 2)
             self.pos += 1
+            if c == 123 and self.rust:
+                return map_or_record(result)
             return result
         start = self.pos
         fractional = False
