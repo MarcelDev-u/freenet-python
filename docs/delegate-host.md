@@ -28,9 +28,9 @@ freenet-async init store --kind delegate --backend static --source delegate.py
 freenet-async build store -o store.wasm
 ```
 
-Use [the client](delegates.md) to register the module. Each invocation
-returns one processed application message. Other inbound message types
-produce no reply from this wrapper.
+Use [the client](delegates.md) to register the module. This example
+replies to each application message. Add a [fourth argument](#process-node-events)
+to process other events.
 
 ## Write host calls
 
@@ -40,7 +40,7 @@ to combine results. End each block with a return. Use early returns
 instead of `else`. The embedded backend runs each ordinary expression
 in its bytecode interpreter. Both backends call the Rust host directly.
 
-All method arguments are positional bytes.
+The methods in this table take positional byte arguments.
 
 | Call | Result |
 | --- | --- |
@@ -64,8 +64,8 @@ temporary. Use secrets for persistent values.
 An unassigned write, clear, set or remove call stops processing if it
 returns false. Assign the Boolean if you need to handle failure yourself.
 Missing secret and contract reads, invalid ID lengths and failed child
-creation stop processing with a delegate error. Contract lookup reads
-local storage only.
+creation stop processing with a delegate error. The synchronous
+`get_contract_state` method reads only the local store.
 
 The key list uses a four-byte unsigned little-endian length before each
 raw key. The host can limit the results. Use a narrower prefix for large
@@ -85,3 +85,121 @@ test modules contain disposable key material. Do not reuse them.
 FREENET_TEST_URL=ws://127.0.0.1:7509/v1/contract/command \
   python -m tests.live_delegate_host
 ```
+
+## Process node events
+
+Use four arguments to receive events on the static or embedded backend.
+Existing hooks with fewer arguments still receive only application data.
+The fourth argument is an event name in bytes. Use the event name to
+select the handler before you read the data.
+
+This example requests the state of a public contract. Register it with
+the 32-byte instance ID as its parameters. The node calls the hook
+again with the result.
+
+```python
+def process(data, params, ctx, event):
+    if event == b"application":
+        ctx.get_contract(params)
+        return None
+    if event == b"get":
+        if ctx.succeeded():
+            return data
+        return b"missing"
+    return None
+```
+
+A byte return value adds a processed application message to the batch.
+Use `return None` to finish without adding another message. The node
+receives the batch after the hook returns. It determines which messages
+reach the application. A delegate that sends a message to another
+delegate must arrange its own reply path.
+
+| Event | Contents of `data` |
+| --- | --- |
+| `b"application"` | Message from a client |
+| `b"delegate"` | Message from another delegate |
+| `b"user"` | Answer to a prompt |
+| `b"get"` | Contract state, or empty bytes when unavailable |
+| `b"put"`, `b"update"`, `b"subscribe"`, `b"unsubscribe"` | Empty bytes on success or UTF-8 error text |
+| `b"notification"` | New contract state |
+| `b"installed"`, `b"node_started"` | Empty bytes |
+| `b"wakeup"` | The declared tag in bytes |
+
+Read event details with these methods.
+
+- `ctx.contract_id()` returns the contract ID for a contract event.
+  Otherwise it returns empty bytes. Use `ctx.succeeded()` to distinguish
+  an empty state from a failed GET and to check operation results.
+- `ctx.caller_key()` returns the calling delegate's instance ID and code
+  hash as 64 bytes. It returns empty bytes without a delegate origin.
+  Check this identity before you act on a delegate message.
+- `ctx.request_id()` returns a user response ID or -1.
+- `ctx.down_since_ms()` returns the last known running time in milliseconds
+  since the Unix epoch or -1 if unavailable.
+- `ctx.event_context()` returns the event's context or empty bytes.
+  The node can replace this field. Do not use it as an identity.
+
+## Send requests
+
+Use the following calls as statements. Supply raw bytes for IDs and data.
+An incorrect ID length causes a delegate error.
+
+| Statement | Effect |
+| --- | --- |
+| `ctx.reply(data)` | Add one application reply |
+| `ctx.context_updated(data)` | Emit a context update |
+| `ctx.send_delegate(key, data)` | Send to a 64-byte delegate key |
+| `ctx.ask(12, b"Choose", b"yes", b"no")` | Request input with a 32-bit unsigned ID, UTF-8 prompt and optional answers |
+| `ctx.get_contract(id)` | Request state through the node |
+| `ctx.put_contract(code, params, state)` | Publish a contract |
+| `ctx.update_contract(id, state)` | Send a complete state |
+| `ctx.delta_contract(id, delta)` | Send a delta |
+| `ctx.update_related(id, other, state)` | Supply a dependency's state to the contract |
+| `ctx.delta_related(id, other, delta)` | Supply a dependency's delta to the contract |
+| `ctx.subscribe(id)` | Request contract notifications |
+| `ctx.unsubscribe(id)` | Request removal of an existing subscription |
+
+Use a fourth positional argument on `put_contract` to supply a dictionary
+literal such as `{other: data, missing: None}`. The two update methods
+accept a final delta argument after the state. Check node permissions
+before use. Keep the list of contracts and delegates that your code can
+access under your control.
+
+## Request background events
+
+The following decorator adds a Freenet manifest to the compiled module.
+The node must support background events and the user must grant access.
+
+```python
+@background(installed=True, node_started=True, wakeups={"refresh": 120})
+def process(data, params, ctx, event):
+    if event == b"wakeup":
+        ctx.get_contract(params)
+        return None
+    if event == b"get":
+        if ctx.succeeded():
+            ctx.set_secret(b"cached", data)
+            return None
+        return None
+    return None
+```
+
+Omit options that you do not need. Use up to four distinct wakeup tags.
+Start each tag with an ASCII letter and use only letters, digits and
+underscores. The maximum length is 64 bytes. Set each interval to an
+integer from 60 through 604800 seconds. Avoid reading prior context for
+background events. It can belong to a different conversation.
+
+## Node compatibility
+
+Use a disposable loopback network to test callbacks. In Core 1.0.1
+local-only mode the test received no GET callback or delegate delivery.
+Core 1.0.1 and 1.0.2 reject delegate unsubscribe requests. See
+[Core issue 5600](https://github.com/freenet/freenet-core/issues/5600).
+The client can still unsubscribe from its own subscriptions.
+
+For a network-mode test, set `FREENET_TEST_URL` to the WebSocket URL
+of a disposable node in an isolated loopback network. Run
+`python -m tests.live_delegate_events`. This test publishes contracts,
+updates their state and registers and removes test delegates.

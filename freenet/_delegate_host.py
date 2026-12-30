@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from typing import NoReturn
 
-from . import _hooks
+from . import _delegate_events as events, _hooks
 
 
 # Each entry specifies the result, argument count and Rust expression.
@@ -45,7 +45,9 @@ def _fail(node: ast.AST, reason: str) -> NoReturn:
 class _Program:
     """Emit host calls in source order. Keep byte buffers alive in locals."""
 
-    def __init__(self, host: str, interpreted: bool):
+    def __init__(self, host: str, interpreted: bool, callbacks: bool):
+        self.callbacks = callbacks
+        self.calls = _CALLS | events.ACCESSORS if callbacks else _CALLS
         self.host = host
         self.interpreted = interpreted
         self.env: dict[str, tuple[str, str]] = {}
@@ -87,9 +89,10 @@ class _Program:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             attr = node.func
             if (not isinstance(attr.value, ast.Name)
-                    or attr.value.id != self.host or attr.attr not in _CALLS):
+                    or attr.value.id != self.host
+                    or attr.attr not in self.calls):
                 _fail(node, "Unknown delegate method")
-            kind, count, template = _CALLS[attr.attr]
+            kind, count, template = self.calls[attr.attr]
             if node.keywords or len(node.args) != count:
                 _fail(node, f"Use {count} positional arguments")
             args = []
@@ -104,6 +107,60 @@ class _Program:
             code = f"({code}).to_vec()"
         return kind, code
 
+    def related(self, node: ast.expr) -> str:
+        if not isinstance(node, ast.Dict):
+            _fail(node, "Use a dictionary of related states")
+        pairs = []
+        for key, value in zip(node.keys, node.values):
+            if key is None:
+                _fail(node, "Supply each related ID")
+            typ, ident = self.expression(key)
+            if typ != "bytes":
+                _fail(key, "Use a raw contract ID")
+            state = "None"
+            if not (isinstance(value, ast.Constant) and value.value is None):
+                typ, data = self.expression(value)
+                if typ != "bytes":
+                    _fail(value, "Supply a state as bytes or None")
+                state = f"Some(({data}).to_vec().into())"
+            pairs.append(f"(contract_id({ident})?, {state})")
+        return "vec![" + ", ".join(pairs) + "]"
+
+    def action(self, node: ast.Call, attr: ast.Attribute) -> str:
+        if (not isinstance(attr.value, ast.Name)
+                or attr.value.id != self.host or node.keywords):
+            _fail(node, "Use a delegate method with positional arguments")
+        args = []
+        for i, arg in enumerate(node.args):
+            if attr.attr == "put_contract" and i == 3:
+                args.append(self.related(arg))
+                continue
+            kind, code = self.expression(arg)
+            expected = "int" if attr.attr == "ask" and i == 0 else "bytes"
+            if kind != expected:
+                _fail(arg, f"Expected {expected}")
+            args.append(code)
+        if attr.attr == "put_contract" and len(args) == 3:
+            args.append("vec![]")
+        if attr.attr in ("update_contract", "update_related"):
+            related = attr.attr == "update_related"
+            minimum = 3 if related else 2
+            if len(args) not in (minimum, minimum + 1):
+                _fail(node, "Supply IDs, state and an optional delta")
+            message = events.update(related, args)
+        elif attr.attr == "ask":
+            if len(args) < 2:
+                _fail(node, "Supply the request ID and prompt")
+            choices = ", ".join(f"ClientResponse::new(({x}).to_vec())"
+                                for x in args[2:])
+            message = f"ask({args[0]}, {args[1]}, vec![{choices}])?"
+        else:
+            count, template = events.ACTIONS[attr.attr]
+            if len(args) != count:
+                _fail(node, f"Use {count} positional arguments")
+            message = template.format(*args)
+        return f"output.push({message}.into());"
+
     def block(self, body: list[ast.stmt]) -> str:
         lines = []
         for stmt in body[:-1]:
@@ -115,6 +172,11 @@ class _Program:
                 branch = self.block(stmt.body)
                 self.env = saved
                 lines.append(f"if {code} {{ {branch} }}")
+            elif (self.callbacks and isinstance(stmt, ast.Expr)
+                  and isinstance(stmt.value, ast.Call)
+                  and isinstance(stmt.value.func, ast.Attribute)
+                  and stmt.value.func.attr in events.METHODS):
+                lines.append(self.action(stmt.value, stmt.value.func))
             elif (isinstance(stmt, ast.Expr)
                   and isinstance(stmt.value, ast.Call)
                   and isinstance(stmt.value.func, ast.Attribute)
@@ -132,17 +194,26 @@ class _Program:
             else:
                 _fail(stmt, "Use an assignment, a write or an early return")
         end = body[-1]
+        if (self.callbacks and isinstance(end, ast.Return)
+                and (end.value is None or isinstance(end.value, ast.Constant)
+                     and end.value.value is None)):
+            return "\n".join([*lines, "return Some(output);"])
         if not isinstance(end, ast.Return) or end.value is None:
             _fail(end, "End each block with a return value")
         kind, code = self.value(end.value)
         if kind != "bytes":
             _fail(end, "Return bytes")
-        lines.append(f"return Some({code});")
+        if self.callbacks:
+            lines.append(f"output.push(ApplicationMessage::new({code})"
+                         ".processed(true).into());")
+            lines.append("return Some(output);")
+        else:
+            lines.append(f"return Some({code});")
         return "\n".join(lines)
 
 
 def translate(tree: ast.Module, *, interpreted: bool) -> str | None:
-    """Select the host interface only for a three-argument process hook."""
+    """Select the host interface for context and event hooks."""
     from . import embedded, static
 
     if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
@@ -150,22 +221,34 @@ def translate(tree: ast.Module, *, interpreted: bool) -> str | None:
     fn = tree.body[0]
     args = fn.args
     actual = args.posonlyargs + args.args
-    if fn.name != "process" or len(actual) != 3:
+    if fn.name != "process" or len(actual) not in (3, 4):
         return None
-    if (fn.decorator_list or args.defaults or args.kwonlyargs or args.vararg
+    callbacks = len(actual) == 4
+    if ((fn.decorator_list and not callbacks) or args.defaults
+            or args.kwonlyargs or args.vararg
             or args.kwarg or getattr(fn, "type_params", None)):
         _fail(fn, "Use a plain function with positional arguments")
-    message, params, ctx = actual
+    message, params, ctx = actual[:3]
     if ctx.arg in {"min", "max", "bytes", "len"}:
         _fail(ctx, "Reserved context name")
     static._annotation(fn.returns, "bytes")
     static._annotation(ctx.annotation, "DelegateCtx")
-    program = _Program(ctx.arg, interpreted)
-    for arg, ref in [(message, "_message"), (params, "_params")]:
+    program = _Program(ctx.arg, interpreted, callbacks)
+    values = [(message, "_input.data" if callbacks else "_message"),
+              (params, "_params")]
+    if callbacks:
+        values.append((actual[3], "_input.kind"))
+    for arg, ref in values:
         static._annotation(arg.annotation, "bytes")
         program.bind(arg, arg.arg, "bytes", ref)
     runtime = embedded._VM if interpreted else static._HELPERS
-    entry = """fn process_message(_message: &[u8], _params: &[u8],
+    if callbacks:
+        attr = events.manifest(fn.decorator_list)
+        return ("#![allow(unused_parens, dead_code, unused_variables)]\n"
+                + events.ADAPTER + attr + events.ENTRY
+                + program.block(fn.body) + "\n}\n" + runtime)
+    entry = """#[allow(unused_variables)]
+fn process_message(_message: &[u8], _params: &[u8],
         ctx: &mut DelegateCtx, _origin: Option<MessageOrigin>,
     ) -> Option<Vec<u8>> {
 """
