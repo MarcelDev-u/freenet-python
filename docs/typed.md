@@ -204,3 +204,16 @@ An empty vector has no delta and raises `InvalidDelta`.
 Use `change.project(state_fn, delta_fn)` to extract parts of a parent
 change. The functions run only for fields that were present. This
 keeps an absent value distinct from a value that decodes to `None`.
+
+## Use a single component as the root
+
+Call `model = field.as_contract(instance_id, parameters)`. Supply a
+function that returns the 32-byte ID for the decoded parameters. Omit
+the parameter codec to use bytes. The model uses the field codecs
+directly. It adds no record header.
+
+The component can read the current value in `ctx.record["state"]`.
+It receives one local change per merge. It can read the last related
+state for each key as bytes in `ctx.related`. Call `ctx.status(key)`
+to check for a missing state. Use `Contract` for several named fields
+or to receive related deltas.

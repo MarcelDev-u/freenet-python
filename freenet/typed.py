@@ -129,6 +129,40 @@ class Field:
         self.summary = state if summary is None else summary
         self.delta = state if delta is None else delta
 
+    def as_contract(self, instance_id, parameters=None):
+        """Use this component as a root without a record header."""
+        hooks = _Root(self.component, instance_id)
+        return TypedContract(hooks, self.state, parameters,
+                             self.summary, self.delta)
+
+
+class _Root:
+    def __init__(self, component, instance_id):
+        self.component = component
+        self.instance_id = instance_id
+
+    def _context(self, value, params, related):
+        ctx = Context({"state": value}, params, related._states)
+        ctx.not_found = related._missing
+        ctx.pending = related._pending
+        return ctx
+
+    def verify(self, value, params, related):
+        ctx = self._context(value, params, related)
+        return self.component.validate(value, ctx)
+
+    def merge(self, value, params, change, related):
+        ctx = self._context(value, params, related)
+        return self.component.merge(value, (change,), ctx)
+
+    def summarize(self, value, params):
+        ctx = Context({"state": value}, params)
+        return self.component.summarize(value, ctx)
+
+    def delta(self, value, params, known):
+        ctx = Context({"state": value}, params)
+        return self.component.delta(value, known, ctx)
+
 
 class _Record:
     def __init__(self, fields, kind):
