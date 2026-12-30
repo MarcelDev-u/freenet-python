@@ -38,6 +38,7 @@ class Record:
     id: Annotated[bytes, s.Fixed(4)]
     index: dict[str, Optional[s.I32]]
     events: list[Annotated[Event, s.Variants(Reset, Changed)]]
+    options: list[s.Option[s.Option[s.U8]]]
 
 
 @dataclass

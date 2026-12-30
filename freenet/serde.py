@@ -30,6 +30,16 @@ T = TypeVar("T")
 
 
 @dataclass(frozen=True)
+class Some(Generic[T]):
+    """Keep the value of a present Rust option, including None."""
+
+    value: T
+
+
+Option = Union[Some[T], None]
+
+
+@dataclass(frozen=True)
 class Fixed:
     """Use a fixed array without a length prefix."""
 
@@ -91,7 +101,10 @@ def _plan(schema: Any, records: dict[type, _Plan],
     if schema in (bool, bytes, str, NoneType):
         return _Plan(schema.__name__)
     if origin in (Union, UnionType) and len(args) == 2 and NoneType in args:
-        return _Plan("option", child(next(t for t in args if t != NoneType)))
+        inner = next(t for t in args if t != NoneType)
+        if get_origin(inner) is Some:
+            return _Plan("wrapped", child(get_args(inner)[0]))
+        return _Plan("option", child(inner))
     if origin is list and len(args) == 1:
         return _Plan("list", (child(args[0]), None))
     if origin is dict and len(args) == 2:
@@ -168,9 +181,12 @@ class _Writer(_Budget):
             self.add(bytes([value]))
         elif kind == "NoneType":
             expect(NoneType)
-        elif kind == "option":
+        elif kind in ("option", "wrapped"):
             self.add(bytes([value is not None]))
             if value is not None:
+                if kind == "wrapped":
+                    expect(Some)
+                    value = value.value
                 child(data, value)
         elif kind == "char":
             expect(str)
@@ -242,13 +258,16 @@ class _Reader(_Budget):
             return data.unpack(self.take(data.size))[0]
         if kind == "NoneType":
             return None
-        if kind in ("bool", "option"):
+        if kind in ("bool", "option", "wrapped"):
             tag = self.number(1)
             if tag > 1:
                 raise ValueError(f"Invalid {kind} tag")
             if kind == "bool":
                 return bool(tag)
-            return child(data) if tag else None
+            if not tag:
+                return None
+            value = child(data)
+            return Some(value) if kind == "wrapped" else value
         if kind == "char":
             lead = self.take(1)
             n = sum(lead[0] >= mark for mark in (0xc0, 0xe0, 0xf0))

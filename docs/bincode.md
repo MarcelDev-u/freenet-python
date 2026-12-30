@@ -54,7 +54,8 @@ and cause a schema error.
 | `Annotated[list[T], Fixed(n)]` | `[T; n]` |
 | `tuple[T, U]` | `(T, U)` |
 | `dict[K, V]` | A map with unique keys |
-| `T \| None` | `Option<T>` |
+| `T \| None` | `Option<T>` for a single optional value |
+| `Option[T]` | `Option<T>` with an explicit `Some` wrapper |
 | `enum.Enum` | An enum with unit variants in declaration order |
 | `Annotated[Base, Variants(A, B)]` | An enum with payload variants in that order |
 
@@ -62,8 +63,34 @@ For payload variants, define each variant as a dataclass that extends
 `Base`. A dataclass without fields represents a unit variant. Enum tags
 are zero-based indices. Do not use aliases. The map encoder preserves
 insertion order. Insert keys in Rust sort order to reproduce the exact
-bytes of a `BTreeMap`. Use hashable keys. Python collapses nested
-`Optional` annotations, so use a wrapper record for nested options.
+bytes of a `BTreeMap`. Use hashable keys.
+
+## Preserve nested options
+
+Use `Option` at each level and wrap each present value in `Some`.
+Read its `.value` attribute after you check for `None`. This schema
+matches Rust `Option<Option<u8>>` on the desktop and in PocketPy.
+
+```python
+from freenet.serde import BincodeEncoder, Option, Some, U8
+
+codec = BincodeEncoder(Option[Option[U8]])
+assert codec.encode(None) == bytes([0])
+assert codec.encode(Some(None)) == bytes([1, 0])
+assert codec.decode(bytes([1, 1, 7])) == Some(Some(7))
+```
+
+For Rust `Option<()>`, use `Option[type(None)]` and supply `None` or
+`Some(None)`. For a single `U8 | None`, continue to supply an integer
+or `None`.
+
+Python reduces `Optional[Optional[U8]]` to `Optional[U8]` before the
+desktop codec sees it. The codec cannot recover the missing tag.
+The guest compiler rejects this spelling and nested `| None` expressions.
+Use the names `Option` and `Optional` without import aliases.
+For mypy, put the option in a dataclass field and give the record
+class to the codec. A single-field record adds no bytes. Mypy can
+reject a generic union alias as a direct constructor argument.
 
 ## Share a schema with a contract or delegate
 
