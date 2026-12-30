@@ -63,7 +63,7 @@ static bool call_unsafe_random_bytes(int argc, py_StackRef argv) {
     if (argc != 1 || !py_isint(py_arg(0)))
         return TypeError("unsafe_random_bytes expects one integer");
     int64_t n = py_toint(py_arg(0));
-    if (n < 0 || n > INT32_MAX) return ValueError("Invalid byte count");
+    if (n < 0 || n > 64 * 1024 * 1024) return ValueError("Invalid byte count");
     unsigned char *out = py_newbytes(py_retval(), (int)n);
     if (n) host_random(out, (unsigned)n);
     return true;

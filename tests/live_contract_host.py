@@ -19,6 +19,8 @@ async def check(url):
             if source == PROBE:
                 with test.assertRaises(NodeError):
                     await item.delta(b"bad")
+                with test.assertRaises(NodeError):
+                    await item.delta(b"large")
                 test.assertEqual(await item.read(), b"2")
     print("Contract diagnostics and invalid random length passed.")
 

@@ -22,7 +22,7 @@ def list_keys(ctx, request):
 
 
 def check(ctx):
-    for n in [-1, 2147483648, 4294967296, b"wrong"]:
+    for n in [-1, 67108865, 2147483648, 4294967296, b"wrong"]:
         try:
             ctx.random_bytes(n)
             return b"bad"
