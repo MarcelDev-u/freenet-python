@@ -193,3 +193,97 @@ class Contract:
             values[name] = field.component.delta(ctx.record[name],
                                                  known.get(name), ctx)
         return self.delta.encode(values)
+
+
+class RelatedStates:
+    """Decode only the related states that the contract reads."""
+
+    def __init__(self, states=None):
+        self._states = {}
+        self._missing = {}
+        self._pending = {}
+        if states is not None:
+            for key, data in states.items():
+                _check_key(key)
+                if data is None:
+                    self._missing[key] = True
+                elif isinstance(data, bytes):
+                    self._states[key] = data
+                else:
+                    raise TypeError("Supply bytes or None for a related state")
+
+    def get(self, contract, parameters):
+        key = contract.instance_id(parameters)
+        if key in self._states:
+            return "found", contract.state.decode(self._states[key])
+        if key in self._pending:
+            return "pending", None
+        if key in self._missing:
+            return "not_found", None
+        return "not_requested", None
+
+    def request(self, key):
+        _check_key(key)
+        self._pending[key] = False
+
+    def merge(self, other):
+        self._states.update(other._states)
+        self._pending.update(other._pending)
+        self._missing.update(other._missing)
+
+    def requirements(self):
+        return Requirements(list(self._pending.items()))
+
+
+class TypedContract:
+    """Use one state codec without the field headers of Contract."""
+
+    def __init__(self, hooks, state, parameters=None, summary=None,
+                 delta=None):
+        self.hooks = hooks
+        self.state = state
+        self.parameters = RAW if parameters is None else parameters
+        self.summary = state if summary is None else summary
+        self.delta = state if delta is None else delta
+
+    def _params(self, data):
+        return self.parameters.decode(b"" if data is None else data)
+
+    def instance_id(self, parameters):
+        key = self.hooks.instance_id(parameters)
+        _check_key(key)
+        return key
+
+    def validate(self, state, parameters=None, related=None):
+        params = self._params(parameters)
+        return self.hooks.verify(self.state.decode(state), params,
+                                 RelatedStates(related))
+
+    def update_batch(self, state, updates, parameters=None):
+        params = self._params(parameters)
+        value = self.state.decode(state)
+        related = RelatedStates()
+        local = []
+        # Every merge sees the last related state in the complete batch.
+        for item in updates:
+            if item.related_to is None:
+                local.append(item)
+            elif item.state is not None:
+                related._states[item.related_to] = item.state
+        for item in local:
+            change = Change(None, item.state, item.delta,
+                            self.state, self.delta)
+            value = self.hooks.merge(value, params, change, related)
+            if isinstance(value, Requirements):
+                return value
+        return self.state.encode(value)
+
+    def summarize(self, state, parameters=None):
+        params = self._params(parameters)
+        return self.summary.encode(self.hooks.summarize(
+            self.state.decode(state), params))
+
+    def get_delta(self, state, summary, parameters=None):
+        params = self._params(parameters)
+        return self.delta.encode(self.hooks.delta(
+            self.state.decode(state), params, self.summary.decode(summary)))

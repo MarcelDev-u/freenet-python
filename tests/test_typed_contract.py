@@ -23,7 +23,7 @@ from freenet.typed import TypedContract
 
 class Counter:
     def instance_id(self, p):
-        return bytes([p]) * 32
+        return bytes([p] * 32)
 
     def verify(self, value, p, related):
         return value <= p
