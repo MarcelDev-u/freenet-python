@@ -291,3 +291,23 @@ Use `ctx.ask` to send plain text, including text that looks like JSON.
 Invalid UTF-8, malformed JSON or an ID outside the allowed range causes
 the call to fail. PocketPy can catch the host call's `RuntimeError`.
 An unhandled error rejects the batch. Core controls prompt delivery.
+
+## Read secret keys
+
+Use the helpers in `freenet.guest` in PocketPy or on the client.
+The key order and empty keys stay intact. Like the Rust decoder, the
+decoder ignores a partial last key or length. Static and embedded
+delegates can forward the encoded bytes to the client.
+
+```python
+from freenet.guest import decode_secret_key_list, encode_secret_key_list
+
+
+def process(prefix, params, ctx):
+    keys = decode_secret_key_list(ctx.list_secrets(prefix))
+    selected = []
+    for key in keys:
+        if key != params:
+            selected.append(key)
+    return encode_secret_key_list(selected)
+```
