@@ -35,9 +35,17 @@ def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
     remaining = 2 ** 20
     while todo:
         module, children = todo.pop()
+        if module == "freenet.guest" or (
+                module == "freenet" and children == ("guest",)):
+            # Exclude the desktop package initializer and its dependencies.
+            found["freenet"] = "", True
+            guest = Path(__file__).with_name("guest.py")
+            found["freenet.guest"] = guest.read_text(encoding="utf-8"), False
+            continue
         if module.partition(".")[0] in {"random", "time", "os", "stdc", "io"}:
             raise ValueError(f"{module} is unavailable in the guest")
         if module in {"math", "json", "base64", "enum", "sys", "typing",
+                      "bisect",
                       "unicodedata", "collections", "functools", "operator",
                       "inspect", "heapq", "builtins", "cmath", "dataclasses"}:
             continue

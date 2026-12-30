@@ -64,6 +64,12 @@ class GuestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing_guest_module"):
             pocketpy._bridge("import missing_guest_module", Path("."))
 
+    def test_guest_imports(self):
+        tree = ast.parse("import bisect\nfrom freenet.guest import compose")
+        modules = _freeze.sources(tree, Path("."))
+        self.assertEqual(set(modules), {"freenet", "freenet.guest"})
+        self.assertEqual(modules["freenet"], ("", True))
+
     def test_future(self):
         with self.assertRaisesRegex(ValueError, "__future__"):
             pocketpy._bridge("from __future__ import annotations", Path("."))
