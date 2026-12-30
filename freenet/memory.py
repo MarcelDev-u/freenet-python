@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from struct import Struct, pack
-from typing import Any
+from typing import Any, BinaryIO
 
 
 _BUILDER = Struct("<qI4xqq")
@@ -103,11 +103,31 @@ class Buffer:
             return self._layout(mem)[0]
 
     def write(self, data: bytes) -> None:
+        self._append(data, partial=False)
+
+    def write_some(self, data: bytes) -> int:
+        """Append as much as fits. A full buffer rejects nonempty input."""
+        return self._append(data, partial=True)
+
+    def _append(self, data: bytes, partial: bool) -> int:
         with self._memory._bytes() as mem:
             info, _, writer = self._layout(mem)
-            area = _span(info.capacity, info.written, len(data))
-            mem[info.start + area.start:info.start + area.stop] = data
+            n = len(data)
+            if partial and n:
+                n = min(n, info.capacity - info.written)
+                if not n:
+                    raise BufferError("Buffer full")
+            area = _span(info.capacity, info.written, n)
+            mem[info.start + area.start:info.start + area.stop] = data[:n]
             _CURSOR.pack_into(mem, writer, area.stop)
+            return n
+
+    def peek(self, size: int) -> bytes:
+        """Read without advancing the cursor."""
+        with self._memory._bytes() as mem:
+            info, _, _ = self._layout(mem)
+            area = _span(info.written, info.consumed, size)
+            return bytes(mem[info.start + area.start:info.start + area.stop])
 
     def read(self, size: int | None = None) -> bytes:
         """Consume up to the write position. Reject short reads."""
@@ -131,3 +151,51 @@ class Buffer:
 def contract_input(data: bytes) -> bytes:
     """Add the length header for a complete contract input."""
     return pack("<I", len(data)) + data
+
+
+class ContractInput:
+    """Feed a known number of bytes to a contract through one guest buffer."""
+
+    def __init__(self, buffer: Buffer, source: BinaryIO, size: int):
+        if type(size) is not int or not 0 <= size < 2**32:
+            raise ValueError("Expected a u32 payload size")
+        info = buffer.info
+        if info.written or info.capacity < 4:
+            raise ValueError("Expected an empty buffer of at least four bytes")
+        self._buffer = buffer
+        self._source = source
+        self._remaining = size
+        first = self._chunk(info.capacity - 4)
+        buffer.write(pack("<I", size) + first)
+        self._remaining -= len(first)
+
+    def _chunk(self, capacity: int) -> bytes:
+        size = min(self._remaining, capacity)
+        if not size:
+            return b""
+        chunk = self._source.read(size)
+        if not isinstance(chunk, bytes) or len(chunk) > size:
+            raise ValueError("Expected a bounded binary read")
+        if not chunk:
+            raise EOFError("Contract input ended before its declared length")
+        return chunk
+
+    @property
+    def remaining(self) -> int:
+        """Payload bytes still to copy from the host."""
+        return self._remaining
+
+    def refill(self) -> int:
+        """Handle __frnt__fill_buffer after the guest consumes this block."""
+        info = self._buffer.info
+        if info.consumed != info.written:
+            raise ValueError("Guest has unread input")
+        if not self._remaining:
+            return 0
+        if not info.capacity:
+            raise ValueError("Empty buffer cannot accept a refill")
+        chunk = self._chunk(info.capacity)
+        self._buffer.reset()
+        self._buffer.write(chunk)
+        self._remaining -= len(chunk)
+        return len(chunk)
