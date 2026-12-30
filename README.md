@@ -49,6 +49,17 @@ The low-level `wire.update` function now requires `code_hash`. Use
 `wire.code_hash(code)` with the raw WASM bytes. The high-level client
 can fetch the code and cache the verified hash automatically.
 
+## Upgrade from 0.2.0.dev6
+
+- Rebuild delegates to reject incoming contexts of 409600 bytes or
+  more before the hook runs. Restart events now reach the hook even
+  when their timestamp exceeds the signed 64-bit range. Use
+  `ctx.down_since_bytes()` to read the full unsigned timestamp.
+- Check existing manifests for compact wakeup lists and lifecycle
+  objects. The SDK now reads entries that it previously skipped.
+- Use `JsonEncoder(Record)` for a typed schema on the desktop and in
+  PocketPy. Existing untyped `JSON` codecs still work.
+
 ## Upgrade from 0.2.0.dev5
 
 - Typed updates now pass unknown related IDs to components as raw
