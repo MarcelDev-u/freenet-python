@@ -1,5 +1,6 @@
-"""Read the bincode 1 ClientError variants in freenet-stdlib 0.12.4."""
+"""Read and write bincode 1 client errors for freenet-stdlib 0.12.4."""
 
+from struct import pack
 from typing import TYPE_CHECKING
 
 from .wire import ContractKey, NodeError, ProtocolError, encode_key
@@ -167,6 +168,12 @@ class DelegateError(RequestError):
     __slots__ = ("_secret_id",)
     _secret_id: "SecretsId"
 
+    def __init__(self, tag: int, cause: str | None = None, *,
+                 secret_id: "SecretsId | None" = None, **fields):
+        super().__init__(tag, cause, **fields)
+        if secret_id is not None:
+            self._secret_id = secret_id
+
     @property
     def secret_id(self) -> "SecretsId | None":
         """Return the identifier for a missing or forbidden secret."""
@@ -197,14 +204,13 @@ def _delegate(reader) -> DelegateError:
         digest = bytes(reader.take(32))
     if tag == 1:
         cause = reader.text()
-    error = DelegateError(8, cause, operation=_DELEGATES[tag], key=key,
-                          code_hash=digest)
+    secret = None
     if tag in (3, 4):
         from .delegates import SecretsId
         name = reader.take(reader.u64())
-        digest = bytes(reader.take(32))
-        error._secret_id = SecretsId(bytes(name), digest)
-    return error
+        secret = SecretsId(bytes(name), bytes(reader.take(32)))
+    return DelegateError(8, cause, operation=_DELEGATES[tag], key=key,
+                         code_hash=digest, secret_id=secret)
 
 
 def _request(reader) -> RequestError:
@@ -241,3 +247,68 @@ def decode_error(frame: bytes) -> NativeError:
     if reader.u32() != 1:
         raise ProtocolError("Expected a native error")
     return _read_error(reader)
+
+
+def _error_fields(error: NativeError) -> tuple[bytes, tuple[str, ...]]:
+    tag = error.tag
+    if (type(tag) is not int or not 0 <= tag < len(_KINDS)
+            or error.kind != _KINDS[tag]):
+        raise ValueError("Invalid native error tag")
+    prefix = pack("<II", 1, tag)
+    key = ("key", "code_hash")
+    if tag != 8:
+        if error.operation is not None or isinstance(error, RequestError):
+            raise ValueError("Expected a request error tag")
+        if tag in (1, 6, 9):
+            return prefix, ("cause",)
+        if tag == 3:
+            return prefix, key
+        if tag == 7:
+            return prefix, ("client_id",)
+        return prefix, ()
+
+    op = error.operation
+    if isinstance(error, ContractError) and op in _CONTRACTS:
+        prefix += pack("<II", 0, _CONTRACTS.index(op))
+        return prefix, key + ("cause",) if op in _CONTRACTS[:4] else ("key",)
+    if isinstance(error, DelegateError) and op in _DELEGATES:
+        prefix += pack("<II", 1, _DELEGATES.index(op))
+        if op == "ExecutionError":
+            return prefix, ("cause",)
+        if op == "MissingSecret":
+            return prefix, key + ("secret_id",)
+        if op == "ForbiddenSecretAccess":
+            return prefix, ("secret_id",)
+        return prefix, key
+    if type(error) is RequestError and op in _REQUESTS[2:]:
+        return prefix + pack("<I", _REQUESTS.index(op)), ()
+    raise ValueError("Invalid request error operation")
+
+
+def encode_error(error: NativeError) -> bytes:
+    """Write a native Result::Err. The peer receives all error details."""
+    from .delegates import SecretsId
+
+    if not isinstance(error, NativeError):
+        raise TypeError("Expected a native error")
+    prefix, fields = _error_fields(error)
+    parts = [prefix]
+    for name in ("key", "code_hash", "cause", "client_id", "secret_id"):
+        value = getattr(error, name, None)
+        if name not in fields:
+            if value is not None:
+                raise ValueError(f"Unexpected {name} for this error")
+            continue
+        if name == "cause" and isinstance(value, str):
+            data = value.encode()
+            parts.extend((pack("<Q", len(data)), data))
+        elif name == "client_id" and type(value) is int and 0 <= value < 2**64:
+            parts.append(pack("<Q", value))
+        elif name == "secret_id" and isinstance(value, SecretsId):
+            parts.extend((pack("<Q", len(value.key)), value.key, value.hash))
+        elif (name in ("key", "code_hash") and isinstance(value, bytes)
+              and len(value) == 32):
+            parts.append(value)
+        else:
+            raise ValueError(f"Invalid or missing {name} for this error")
+    return b"".join(parts)

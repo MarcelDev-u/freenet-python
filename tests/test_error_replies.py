@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from freenet import ContractKey, wire
+from freenet import ContractKey, bincode, wire
 from freenet.errors import ContractError, WsApiError, decode_error
 from tests.test_errors import FRAMES
 from tests.test_rust_compat import CRATE
@@ -95,7 +95,9 @@ class ReplyTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("FREENET_TEST_RUST"), "needs Rust")
     def test_rust(self):
-        data = b"".join(pack("<I", len(f)) + f for f in FRAMES.values())
+        frames = (bincode.encode_error(decode_error(raw))
+                  for raw in FRAMES.values())
+        data = b"".join(pack("<I", len(f)) + f for f in frames)
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "Cargo.toml").write_text(

@@ -9,7 +9,7 @@ from .delegates import (
     ApplicationMessage, ContextUpdated, DelegateKey, DelegateResponse,
     Inbound, Outbound, RequestUserInput, UserInputResponse,
 )
-from .errors import _read_error
+from .errors import NativeError, _read_error, encode_error as _encode_error
 from .node import Diagnostics, _Reader
 from .reports import (
     NeighborHostingInfo, NetworkDebug, NodeDiagnosticsResponse, Peer,
@@ -242,6 +242,11 @@ class _Reply(_Reader):
         if tag == 2:
             return ContextUpdated(self.blob())
         raise ProtocolError("Expected a delegate message for an application")
+
+
+def encode_error(error: NativeError) -> bytes:
+    """Write Result::Err with all details, including any secret identifier."""
+    return _encode_error(error)
 
 
 def decode(frame: bytes) -> Response | QueryResponse:
