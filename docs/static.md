@@ -86,8 +86,8 @@ are optional. Use only `bytes` or `bool` where the signature requires it.
 - Use Boolean `and`, `or`, `not` and conditional expressions such as
   `data if delta else state`. Both result types must match.
 
-Imports, decorators, loops, arbitrary calls and attribute access are
-unsupported. Keep source within 65536 characters and 1024 syntax nodes.
+Use [simple imports](imports.md) for Python helpers. Decorators,
+loops, arbitrary calls and general attribute access are unsupported. Keep source within 65536 characters and 1024 syntax nodes.
 The compiler reports invalid syntax or unsupported forms before it
 creates a project. At runtime, invalid indexes, integer overflow, values
 outside 0 through 255 in a byte constructor and concatenation above
