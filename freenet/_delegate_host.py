@@ -26,6 +26,11 @@ _CALLS = {
                         "match &_origin {{ Some(MessageOrigin::Delegate(k)) "
                         "=> k.bytes().to_vec(), _ => Vec::new() }}"),
     "read": ("bytes", 0, "ctx.read()"),
+    "read_prefix": ("bytes", 1, "{{ let n = u64::try_from({0}).ok()?;"
+                    " let cap = n.min(DelegateContext::MAX_SIZE as u64);"
+                    " let mut buf = vec![0u8; cap as usize];"
+                    " let count = ctx.read_into(&mut buf);"
+                    " buf.truncate(count); buf }}"),
     "len": ("int", 0, "ctx.len() as i64"),
     "is_empty": ("bool", 0, "ctx.is_empty()"),
     "write": ("bool", 1, "ctx.write({0})"),
@@ -133,7 +138,8 @@ class _Program:
             args = []
             for arg in node.args:
                 actual, code = self.expression(arg)
-                expected = "int" if attr.attr == "random_bytes" else "bytes"
+                numeric = attr.attr in {"random_bytes", "read_prefix"}
+                expected = "int" if numeric else "bytes"
                 if actual != expected:
                     _fail(arg, f"Expected {expected}")
                 args.append(code)

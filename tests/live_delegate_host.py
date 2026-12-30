@@ -69,6 +69,7 @@ async def check(url):
                     await expect(b"list", b"\x04\x00\x00\x00demo")
                     await expect(b"delete", b"yes")
                     await expect(b"size", b"missing")
+                    await expect(b"prefix", ref.key[:7])
                     await expect(b"context", ref.key)
                     await expect(b"state", bytes(256))
                 finally:
