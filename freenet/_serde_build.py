@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from importlib.util import resolve_name
 
 
 def _name(node: ast.expr) -> str:
@@ -70,8 +71,118 @@ def _schema(node: ast.expr, units: set[str]) -> str:
     raise ValueError(f"Unsupported bincode schema: {ast.unparse(node)}")
 
 
+def _references(node: ast.AST):
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        yield ast.unparse(node)
+    elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+        yield from _references(ast.parse(node.value, mode="eval").body)
+    else:
+        for child in ast.iter_child_nodes(node):
+            yield from _references(child)
+
+
+def _imports(tree: ast.Module | ast.FunctionDef,
+             package: str) -> dict[str, str]:
+    bindings = {}
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            path = "." * node.level + (node.module or "")
+            origin = resolve_name(path, package)
+            for alias in node.names:
+                key = alias.asname or alias.name
+                bindings[key] = origin + "." + alias.name
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.partition(".")[0]
+                if alias.asname:
+                    bindings[alias.asname] = alias.name
+                else:
+                    bindings[root] = root
+    return bindings
+
+
+def _encoders(tree: ast.Module) -> set[str]:
+    names = {"BincodeEncoder", "JsonEncoder"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in (
+                "freenet", "freenet.serde"):
+            for alias in node.names:
+                if alias.name in names and alias.asname:
+                    names.add(alias.asname)
+    return names
+
+
+def _resolve(module: str, ref: str, imports: dict[str, str]):
+    root, sep, rest = ref.partition(".")
+    if root not in imports:
+        return module, ref
+    target, _, name = (imports[root] + sep + rest).rpartition(".")
+    return target, name
+
+
+def _roots(node: ast.AST, module: str, package: str,
+           encoders: set[str], local: dict[str, str]):
+    if isinstance(node, ast.FunctionDef):
+        local = local | _imports(node, package)
+    if isinstance(node, ast.Call) and _name(node.func) in encoders:
+        args = node.args[:1] + [kw.value for kw in node.keywords
+                                if kw.arg == "schema"]
+        for arg in args:
+            for ref in _references(arg):
+                yield _resolve(module, ref, local)
+    for child in ast.iter_child_nodes(node):
+        yield from _roots(child, module, package, encoders, local)
+
+
+def records(
+    modules: dict[str, tuple[ast.Module, bool]],
+) -> dict[str, set[str]]:
+    """Follow encoder arguments through imports and record annotations."""
+    classes: dict[tuple[str, str], ast.ClassDef | ast.Assign] = {}
+    imports = {}
+    pending: list[tuple[str, str]] = []
+    selected: dict[str, set[str]] = {}
+    for module, (tree, is_package) in modules.items():
+        package = module if is_package else module.rpartition(".")[0]
+        imports[module] = _imports(tree, package)
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                classes[module, node.name] = node
+            elif (isinstance(node, ast.Assign)
+                  and isinstance(node.value, (ast.Name, ast.Attribute))):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        classes[module, target.id] = node
+        pending.extend(_roots(tree, module, package, _encoders(tree), {}))
+
+    seen = set()
+    while pending:
+        module, ref = pending.pop()
+        if (module, ref) in seen:
+            continue
+        seen.add((module, ref))
+        origin = _resolve(module, ref, imports.get(module, {}))
+        if origin != (module, ref):
+            pending.append(origin)
+            continue
+        record = classes.get((module, ref))
+        if isinstance(record, ast.Assign):
+            pending.append((module, ast.unparse(record.value)))
+        elif isinstance(record, ast.ClassDef):
+            selected.setdefault(module, set()).add(ref)
+            for field in record.body:
+                if isinstance(field, ast.AnnAssign):
+                    pending.extend((module, name) for name in
+                                   _references(field.annotation))
+    return selected
+
+
 class _Lower(ast.NodeTransformer):
+    def __init__(self, selected: set[str]):
+        self.selected = selected
+
     def visit_Module(self, node):
+        self.encoders = _encoders(node)
         self.units = {"type(None)"}
         for item in node.body:
             if (isinstance(item, (ast.Assign, ast.AnnAssign))
@@ -92,7 +203,7 @@ class _Lower(ast.NodeTransformer):
         return node
 
     def visit_Call(self, node):
-        if _name(node.func) in ("BincodeEncoder", "JsonEncoder"):
+        if _name(node.func) in self.encoders:
             if node.args:
                 plan = _schema(node.args[0], self.units)
                 node.args[0] = ast.parse(plan, mode="eval").body
@@ -106,6 +217,8 @@ class _Lower(ast.NodeTransformer):
     def visit_ClassDef(self, node):
         self.generic_visit(node)
         name = node.name
+        if name not in self.selected:
+            return node
         if any(isinstance(dec, ast.Call) and _name(dec.func) == "dataclass"
                for dec in node.decorator_list):
             raise ValueError("Use @dataclass without arguments in PocketPy")
@@ -128,23 +241,24 @@ class _Lower(ast.NodeTransformer):
         return [node, metadata]
 
 
-def lower(source: str, shared: bool = False) -> str:
+def lower(source: str, selected: set[str] | None = None) -> str:
     """Generate field metadata without importing the user's module."""
     markers: tuple[str, ...] = (
         "BincodeEncoder", "JsonEncoder",
         "freenet.serde", "from freenet import serde",
     )
-    if shared:
-        markers += ("dataclass", "Enum")
-    if not any(t in source for t in markers):
+    if not selected and not any(t in source for t in markers):
         return source
-    tree = _Lower().visit(ast.parse(source))
+    tree = ast.parse(source)
+    if selected is None:
+        selected = records({"": (tree, False)}).get("", set())
+    tree = _Lower(selected).visit(tree)
     return ast.unparse(tree) + "\n"
 
 
-def entry(code: str, kind: str, source: str) -> str:
+def entry(code: str, kind: str, source: str, *, force=False) -> str:
     lowered = lower(source)
-    if lowered == source:
+    if not force and lowered == source:
         return code
     marks = "#"
     while '"' + marks in lowered:

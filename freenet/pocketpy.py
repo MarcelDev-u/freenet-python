@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 
 from . import _batch, _delegate_events, _freeze, _hooks, _serde_build
-from . import _json_build, _validation
+from . import _hints, _json_build, _validation
 
 
 _BRIDGE = """#include <time.h>
@@ -113,7 +113,7 @@ def _quote(text: str) -> str:
 
 
 def _bridge(source: str, root: Path) -> str:
-    tree = ast.parse(source)
+    tree = ast.parse(_hints.runtime(source))
     if _batch.enabled(tree):
         tree.body.extend(ast.parse(_batch.SHIM).body)
     if _validation.enabled(tree):
@@ -281,7 +281,10 @@ def prepare(directory: str | Path, *, root: Path | None = None,
     kind = kinds[0]
     source = (path / f"{kind}.py").read_text(encoding="utf-8")
     from . import _contract_host, _pocket_build
-    code = _serde_build.entry(translate(source, kind), kind, source)
+    original = source
+    source = _hints.runtime(original)
+    code = _serde_build.entry(translate(source, kind), kind, source,
+                              force=source != original)
     dependencies, names = _contract_host.select(source, kind)
     bridge = _bridge(dependencies, root or path)
     if _serde_build.NATIVE in bridge:
