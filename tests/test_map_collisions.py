@@ -66,6 +66,20 @@ def process(data):
 
 
 class MapCollisionTests(unittest.TestCase):
+    def test_enum_uses_declared_names(self):
+        class Status(Enum):
+            Ready = 1
+            Offline = 2
+
+            @property
+            def name(self):
+                return "Ready"
+
+        for mode in ("strict", "rust"):
+            codec = JsonEncoder(Status, compatibility=mode)
+            self.assertEqual(codec.encode(Status.Offline), b'"Offline"')
+            self.assertIs(codec.decode(b'"Offline"'), Status.Offline)
+
     def test_identity_keys(self):
         values = {Identity(1): 2, Identity(1): 3}
         for mode in ("strict", "rust"):
