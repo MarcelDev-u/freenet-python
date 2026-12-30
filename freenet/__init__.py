@@ -8,7 +8,7 @@ from .streaming import StreamHeader
 from .subscriptions import Subscription
 from .delegates import (
     ApplicationMessage, ContextUpdated, Delegate, DelegateKey,
-    DelegateResponse, RequestUserInput, UserInputResponse,
+    DelegateResponse, RequestUserInput, SecretsId, UserInputResponse,
 )
 from .errors import ContractError, DelegateError, NativeError, RequestError
 from .node import Diagnostics, Node
@@ -27,5 +27,5 @@ __all__ = [
     "JSON", "NodeError", "ProtocolError", "RAW", "Response", "TEXT",
     "Subscription", "Transport", "TransportError", "contract_id", "decode_key",
     "ContractError", "DelegateError", "Diagnostics", "NativeError", "Node",
-    "RelatedUpdate", "RequestError", "encode_key",
+    "RelatedUpdate", "RequestError", "SecretsId", "encode_key",
 ]
