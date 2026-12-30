@@ -109,3 +109,8 @@ Use a dedicated stream for a message request. The node can send later
 events on the same connection. The decoder counts the bytes and table
 costs in each reply. It raises `ProtocolError` if repeated references
 expand the total cost beyond twice the frame size.
+
+## Write the delegate in Python
+
+Use [delegate host operations](delegate-host.md) for context, secrets,
+local contract state and child delegates in both Python backends.

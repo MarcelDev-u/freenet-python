@@ -5,11 +5,7 @@ import sys
 from collections.abc import AsyncGenerator, Callable
 from contextlib import contextmanager
 from math import isfinite
-from typing import TypeVar
-
-from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import WebSocketException
-from websockets.protocol import State
+from typing import TYPE_CHECKING, TypeVar
 
 from . import wire
 
@@ -29,10 +25,18 @@ class TransportError(Exception):
     """The connection failed or the transport is closed."""
 
 
-class _DirectConnect(connect):
-    def process_redirect(self, exc: Exception) -> Exception:
-        # Send credentials only to the configured endpoint.
-        return exc
+if sys.platform == "emscripten" and not TYPE_CHECKING:
+    from ._browser import ClientConnection, State, connect as _DirectConnect
+    WebSocketException = OSError
+else:
+    from websockets.asyncio.client import ClientConnection, connect
+    from websockets.exceptions import WebSocketException
+    from websockets.protocol import State
+
+    class _DirectConnect(connect):
+        def process_redirect(self, exc: Exception) -> Exception:
+            # Send credentials only to the configured endpoint.
+            return exc
 
 
 @contextmanager
@@ -151,7 +155,7 @@ class Transport:
         self._ensure_open()
         while self._idle:
             ws = self._idle.pop()
-            if ws.state is State.OPEN:
+            if ws.state == State.OPEN:
                 return ws
             await self._discard(ws)
         return await self._open()

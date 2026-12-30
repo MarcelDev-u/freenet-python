@@ -6,15 +6,12 @@ import ast
 from pathlib import Path
 from typing import NoReturn
 
-from . import _hooks, wasm
+from . import _delegate_host, _hooks, wasm
 
 
 _SIGNATURES = {
-    "validate": ("bytes",),
-    "update": ("bytes", "bytes", "bool"),
-    "summarize": ("bytes",),
-    "get_delta": ("bytes", "bytes"),
-    "process": ("bytes",),
+    name: tuple("bool" if arg == "delta" else "bytes" for arg in args)
+    for hooks in _hooks.SIGNATURES.values() for name, args in hooks.items()
 }
 _TYPES = {"bytes": "&[u8]", "int": "i64", "bool": "bool"}
 _COMPARE = {ast.Lt: "<", ast.Gt: ">", ast.LtE: "<=", ast.GtE: ">=",
@@ -139,8 +136,10 @@ class _Function:
                 arg = actual[i]
                 _annotation(arg.annotation, kind)
                 self._bind(arg, arg.arg, kind, f"_a{i}")
-        output = "bool" if fn.name == "validate" else "bytes"
+        output = "bool" if fn.name in _hooks.PREDICATES else "bytes"
         _annotation(fn.returns, output)
+        if _hooks.rust_stub(fn):
+            return _hooks.rust_hook(fn.name)
         rust = "bool" if output == "bool" else "Vec<u8>"
         name = "process_message" if fn.name == "process" else fn.name
         lines = [f"fn {name}({', '.join(signature)}) -> Option<{rust}> {{"]
@@ -194,19 +193,25 @@ def translate(source: str, kind: str = "contract") -> str:
     tree = ast.parse(source)
     if sum(1 for _ in ast.walk(tree)) > 1024:
         raise ValueError("Source exceeds 1024 syntax nodes")
-    required = set(_SIGNATURES) - {"process"}
-    wrapper = _hooks.CONTRACT
     if kind == "delegate":
-        required, wrapper = {"process"}, _hooks.DELEGATE
-    parts = ["#![allow(unused_parens)]", wrapper, _HELPERS]
+        host = _delegate_host.translate(tree, interpreted=False)
+        if host is not None:
+            return host
+    allowed = set(_hooks.SIGNATURES[kind])
+    parts = []
     for node in tree.body:
-        if not isinstance(node, ast.FunctionDef) or node.name not in required:
+        if not isinstance(node, ast.FunctionDef) or node.name not in allowed:
             _fail(node, "Unexpected or duplicate definition")
-        required.remove(node.name)
+        allowed.remove(node.name)
         parts.append(_Function().emit(node))
-    if required:
-        raise ValueError("Missing functions: " + ", ".join(sorted(required)))
-    return "\n".join(parts) + "\n"
+    missing = allowed - _hooks.RELATED.keys()
+    if missing:
+        raise ValueError("Missing functions: " + ", ".join(sorted(missing)))
+    wrapper = _hooks.DELEGATE
+    if kind == "contract":
+        wrapper = _hooks.contract(_hooks.RELATED.keys() - allowed)
+    header = ["#![allow(unused_parens)]", wrapper, _HELPERS]
+    return "\n".join(header + parts) + "\n"
 
 
 def create(directory: str | Path, source: str, kind: str = "contract") -> Path:

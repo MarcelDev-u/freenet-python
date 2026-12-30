@@ -93,7 +93,11 @@ Use `freenet` to run the node.
 | --- | --- | --- |
 | Compile typed expressions and local variables | [static](static.md) | The compiled hook code |
 | Limit expression depth and track byte allocations | [embedded](embedded.md) | A small interpreter with fixed bytecode |
-| Use related states or delegate host calls | rust (default) | Your Rust implementation |
+| Check [related states](related.md#write-related-hooks-in-python) | static or embedded | Contract hooks |
+| Use [delegate host calls](delegate-host.md) | static or embedded | A delegate with access to the host |
+| Compose [typed records](models.md) | static or embedded | Field merge rules |
+| Use [a Rust hook](hybrid.md) | static or embedded | Compiled Rust for the selected hook |
+| Use the full Rust interface | rust (default) | Your Rust implementation |
 
 Use the same Python source for both routes if each hook has one return
 expression and uses only syntax common to both. Neither route supports

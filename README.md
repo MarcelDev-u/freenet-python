@@ -7,13 +7,17 @@ to get raw bytes, or select a codec to work with Python values.
 This independent SDK connects to a Freenet node over WebSockets.
 It targets the FlatBuffers interface of
 [@freenetorg/freenet-stdlib 0.4.0](https://www.npmjs.com/package/@freenetorg/freenet-stdlib/v/0.4.0).
-It also supports the native query and stream formats of freenet-stdlib
+It also supports the native bincode 1 client protocol of freenet-stdlib
 0.12.4. This SDK does not support Hyphanet.
 
 ## Guides in the source distribution
 
 | Task | Guide |
 | --- | --- |
+| Use a browser with Pyodide | `docs/browser.md` |
+| Compose typed contracts | `docs/models.md` |
+| Use secrets, context and child delegates | `docs/delegate-host.md` |
+| Implement one Python hook in Rust | `docs/hybrid.md` |
 | Supply dependencies or update a contract | `docs/related.md` |
 | Subscribe, read changes and unsubscribe | `docs/subscriptions.md` |
 | Register a delegate and send a message | `docs/delegates.md` |

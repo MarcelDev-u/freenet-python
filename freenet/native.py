@@ -8,8 +8,8 @@ from contextlib import aclosing
 from struct import pack, unpack_from
 from typing import TypeVar
 
-from websockets.asyncio.client import ClientConnection
-from websockets.protocol import State
+from .transport import ClientConnection
+from .transport import State
 
 from .node import Node
 from .streaming import payloads
@@ -146,7 +146,7 @@ class NativeSession:
             if ws is None:
                 return
             try:
-                if ws.state is State.OPEN:
+                if ws.state == State.OPEN:
                     async with deadline(self._node._timeout):
                         with _network():
                             await ws.send(data)
