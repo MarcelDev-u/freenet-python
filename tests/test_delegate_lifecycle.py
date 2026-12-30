@@ -32,12 +32,37 @@ for (const x of WebAssembly.Module.imports(code)) {
     hooks[x.module] ??= {};
     hooks[x.module][x.name] = () => { throw Error(x.name); };
 }
+if (process.env.TEST_CONTEXT_SIZE) {
+    const size = Number(process.env.TEST_CONTEXT_SIZE);
+    const limit = Number(process.env.TEST_CONTEXT_LIMIT);
+    hooks.freenet_delegate_ctx.__frnt__delegate__ctx_read = (ptr, n) => {
+        if (n !== limit) throw Error("Unexpected read length " + n);
+        if (size < 0) return size;
+        const count = Math.min(size, n);
+        const dst = new Uint8Array(api.memory.buffer, Number(ptr), count);
+        for (let i = 0; i < count; ++i) dst[i] = i & 255;
+        return count;
+    };
+}
 if (process.argv[2]) {
     const length = Number(process.argv[2]);
     hooks.freenet_delegate_contracts.__frnt__delegate__get_contract_state_len =
         () => BigInt(length);
     hooks.freenet_delegate_secrets.__frnt__delegate__get_secret_len =
         () => length;
+}
+if (process.argv[3]) {
+    const status = Number(process.argv[3]);
+    hooks.freenet_delegate_management.__frnt__delegate__create_delegate =
+        (...args) => {
+            if (status === 0) {
+                const mem = Buffer.from(api.memory.buffer);
+                const key = Number(args[6]), hash = Number(args[7]);
+                mem.fill(1, key, key + 32);
+                mem.fill(2, hash, hash + 32);
+            }
+            return status;
+        };
 }
 const {exports: api} = new WebAssembly.Instance(code, hooks);
 function input(data) {

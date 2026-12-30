@@ -5,11 +5,22 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from freenet import ApplicationMessage, Client, DelegateKey, wasm
+from freenet import ApplicationMessage, BincodeEncoder, Client, DelegateKey
+from freenet import wasm
 from tests.test_delegate_host import program
 
 
 CHECKS = """
+from freenet import BincodeEncoder
+from freenet.guest import decode_secret_key_list
+
+
+def list_keys(ctx, request):
+    prefix = BincodeEncoder(bytes).decode(request)
+    keys = decode_secret_key_list(ctx.list_secrets(prefix))
+    return BincodeEncoder(list[bytes]).encode(keys)
+
+
 def check(ctx):
     for n in [-1, 65536, b"wrong"]:
         try:
@@ -32,6 +43,9 @@ async def check(url):
                 source = CHECKS + source.replace(
                     "    if message == b\"utility\":",
                     "    if message == b'checks': return check(ctx)\n"
+                    "    if len(message) != 32 and "
+                    "message[:5] == b'keys:':\n"
+                    "        return list_keys(ctx, message[5:])\n"
                     "    if message == b'utility':")
             path = wasm.create(base / backend, "delegate", backend=backend,
                                source=source)
@@ -67,8 +81,14 @@ async def check(url):
                     await expect(b"size", b"\x02")
                     await expect(b"read", b"BC")
                     await expect(b"list", b"\x04\x00\x00\x00demo")
+                    if backend == "pocketpy":
+                        for prefix, keys in [(b"de", [b"demo"]), (b"x", [])]:
+                            query = BincodeEncoder(bytes).encode(prefix)
+                            response = BincodeEncoder(list[bytes]).encode(keys)
+                            await expect(b"keys:" + query, response)
                     await expect(b"delete", b"yes")
                     await expect(b"size", b"missing")
+                    await expect(b"prefix", ref.key[:7])
                     await expect(b"context", ref.key)
                     await expect(b"state", bytes(256))
                 finally:

@@ -1,6 +1,24 @@
 """Compose byte-oriented contracts in CPython or a PocketPy guest."""
 
 
+# Keep the signed values from freenet_stdlib::delegate_host::error_codes.
+SUCCESS = 0
+ERR_NOT_IN_PROCESS = -1
+ERR_SECRET_NOT_FOUND = -2
+ERR_STORAGE_FAILED = -3
+ERR_INVALID_PARAM = -4
+ERR_CONTEXT_TOO_LARGE = -5
+ERR_BUFFER_TOO_SMALL = -6
+ERR_CONTRACT_NOT_FOUND = -7
+ERR_STORE_ERROR = -8
+ERR_MEMORY_BOUNDS = -9
+ERR_CONTRACT_CODE_NOT_REGISTERED = -10
+ERR_DEPTH_EXCEEDED = -20
+ERR_CREATIONS_EXCEEDED = -21
+ERR_INVALID_WASM = -23
+ERR_STORE_FAILED = -24
+
+
 def pack(*values):
     """Prefix each byte string with a four-byte little-endian length."""
     chunks = []
@@ -26,23 +44,41 @@ def pack(*values):
 
 def unpack(data, count=None):
     """Read each field and optionally check the component count."""
+    return tuple(_fields(data, count, False))
+
+
+def encode_secret_key_list(keys):
+    """Write each binary key with its four-byte length."""
+    return pack(*keys)
+
+
+def decode_secret_key_list(data):
+    """Return all complete keys. Ignore a truncated final record."""
+    return _fields(data, None, True)
+
+
+def _fields(data, count, allow_partial):
     if not isinstance(data, bytes):
         raise TypeError("Supply the packed bytes")
     parts = []
     i = 0
     while i < len(data):
         if i + 4 > len(data) or len(parts) == count:
+            if allow_partial:
+                break
             raise ValueError("Unexpected component data")
         size = (data[i] + (data[i + 1] << 8) + (data[i + 2] << 16)
                 + (data[i + 3] << 24))
         i += 4
         if size > len(data) - i:
+            if allow_partial:
+                break
             raise ValueError("Incomplete component data")
         parts.append(data[i:i + size])
         i += size
     if count is not None and len(parts) != count:
         raise ValueError("Missing component data")
-    return tuple(parts)
+    return parts
 
 
 class _Composite:
@@ -274,3 +310,22 @@ def _protect(hook):
                 tag = 2
             return (bytes([tag]) + message.encode(),)
     return call
+
+
+class DelegateError(Exception):
+    """Reject a delegate message with a public reason."""
+
+    tag = 1
+
+
+class DelegateDeser(DelegateError):
+    """Reject a message that the delegate cannot decode."""
+
+    tag = 0
+
+
+def _delegate_call(process, *args):
+    try:
+        return process(*args)
+    except DelegateError as error:
+        return (bytes([error.tag]) + str(error).encode(),)

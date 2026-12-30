@@ -30,7 +30,7 @@ struct Record {
 }
 
 fn main() {
-    let record = Record {
+    let mut record = Record {
         serial: u128::MAX,
         status: Status::Ready,
         label: "Żółć".into(),
@@ -50,7 +50,9 @@ fn main() {
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input).unwrap();
     let decoded = BincodeEncoder::<Record>::deserialize(&input).unwrap();
+    record.flags[1] = std::env::args().nth(1).is_some();
     assert_eq!(decoded, record);
+    record.flags[1] = false;
     let output = BincodeEncoder::<Record>::serialize(&record).unwrap();
     io::stdout().write_all(&output).unwrap();
 }

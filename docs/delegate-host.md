@@ -56,6 +56,7 @@ Use positional arguments. Supply bytes unless the table specifies a number.
 | `ctx.now_ms()` | Node time in milliseconds since the Unix epoch |
 | `ctx.random_bytes(count)` | Random bytes from the node. Use an integer from 0 to 65535. |
 | `ctx.read()` | Current context bytes |
+| `ctx.read_prefix(n)` | At most the first `n` bytes of the context |
 | `ctx.len()`, `ctx.is_empty()` | Byte count or Boolean |
 | `ctx.write(data)`, `ctx.clear()` | True if the host replaced or cleared the context |
 | `ctx.has_secret(key)` | True if the secret exists |
@@ -103,6 +104,17 @@ def process(data, key, ctx, event):
 With static or embedded, use the check in an early return. A missing
 value used as bytes or an integer still stops processing. With PocketPy,
 returning `None` from a four-argument hook sends no extra reply.
+
+Use `ctx.read_prefix(n)` to read a header on any Python backend.
+Supply a nonnegative integer. The delegate asks the node for at most
+that many bytes. It caps the buffer at the Rust context limit of 409600
+bytes. A short read returns only the available bytes. A read error
+returns empty bytes, as in Rust when `read_into` returns zero.
+
+With PocketPy, `n = ctx.read_into(buffer)` fills a list of byte values.
+The method reads up to the list length and returns the count. It uses
+a temporary prefix and leaves the rest of the list unchanged. Static
+and embedded delegates have no mutable list arguments.
 
 The key list uses a four-byte unsigned little-endian length before each
 raw key. The host can limit the results. Use a narrower prefix for large
@@ -176,6 +188,34 @@ Read event details with these methods.
   since the Unix epoch or -1 if unavailable.
 - `ctx.event_context()` returns the event's context or empty bytes.
   The node can replace this field. Do not use it as an identity.
+- `ctx.event_processed()` returns the incoming application message's
+  `processed` flag. It returns `False` for other events.
+
+## Send a context with an application reply
+
+Set the context of each reply separately. All three Python backends
+accept a second positional argument or `context=`. Use bytes for both
+the payload and the context. The context must contain fewer than 409600
+bytes. The delegate rejects a larger context before it constructs the
+message.
+
+```python
+def process(data, params, ctx, event):
+    if event != b"application":
+        return None
+    original = ctx.event_context()
+    if ctx.event_processed():
+        return None
+    ctx.reply(b"first", context=original)
+    ctx.reply(b"second", b"second-id")
+    return None
+```
+
+Each outgoing application message has `processed=True`. A byte return
+and a one-argument `reply` both use an empty context. A reply context
+does not change the delegate's working context. Core can replace context
+when it routes the batch. The compiled guest tests check the messages
+before Core processes them.
 
 ## Send requests
 
@@ -184,10 +224,11 @@ An incorrect ID length causes a delegate error.
 
 | Statement | Effect |
 | --- | --- |
-| `ctx.reply(data)` | Add one application reply |
+| `ctx.reply(data, context)` | Add an application reply with optional context |
 | `ctx.context_updated(data)` | Emit a context update |
 | `ctx.send_delegate(key, data)` | Send to a 64-byte delegate key |
 | `ctx.ask(12, b"Choose", b"yes", b"no")` | Request input with a 32-bit unsigned ID, UTF-8 prompt and optional answers |
+| `ctx.ask_json(7, data, b"yes")` | Request input with a JSON value and optional answers |
 | `ctx.get_contract(id)` | Request state through the node |
 | `ctx.put_contract(code, params, state)` | Publish a contract |
 | `ctx.update_contract(id, state)` | Send a complete state |
@@ -240,3 +281,111 @@ For a network-mode test, set `FREENET_TEST_URL` to the WebSocket URL
 of a disposable node in an isolated loopback network. Run
 `python -m tests.live_delegate_events`. This test publishes contracts,
 updates their state and registers and removes test delegates.
+
+## Reject a message
+
+Import `DelegateDeser` for invalid input data and `DelegateError` for
+other failures. Supply a public reason. Do not include secrets.
+
+```python
+from freenet.guest import DelegateDeser, DelegateError
+
+
+def process(data, params):
+    if len(data) == 0:
+        raise DelegateDeser("Missing profile")
+    if data == b"blocked":
+        raise DelegateError("Permission denied")
+    return data
+```
+
+PocketPy accepts a computed string. Static and embedded delegates accept
+a string literal or an expression that returns UTF-8 bytes. Invalid UTF-8
+and unexpected exceptions produce the generic error. Rejection discards
+pending replies. It cannot undo host calls that already finished.
+
+## Send a structured prompt
+
+Use `ctx.ask_json` in a four-argument delegate on any Python backend.
+Pass an unsigned 32-bit request ID, UTF-8 bytes for one JSON value
+and zero or more possible answers as raw bytes.
+
+```python
+def process(data, params, ctx, event):
+    if event == b"application":
+        ctx.ask_json(7, b'{"title":"Approve","amount":42}', b"yes", b"no")
+        return None
+    if event == b"user":
+        number = ctx.request_id()
+        if number == 7:
+            return data
+        return None
+    return None
+```
+
+The delegate parses objects, arrays, numbers, strings, booleans and
+`null` with Rust's `serde_json`. The client can read the resulting value
+with `json.loads(prompt.message)`. Spacing and key order can change.
+Use `ctx.ask` to send plain text, including text that looks like JSON.
+
+Invalid UTF-8, malformed JSON or an ID outside the allowed range causes
+the call to fail. PocketPy can catch the host call's `RuntimeError`.
+An unhandled error rejects the batch. Core controls prompt delivery.
+
+## Read secret keys
+
+Use the helpers in `freenet.guest` in PocketPy or on the client.
+The key order and empty keys stay intact. Like the Rust decoder, the
+decoder ignores a partial last key or length. Static and embedded
+delegates can forward the encoded bytes to the client.
+
+```python
+from freenet.guest import decode_secret_key_list, encode_secret_key_list
+
+
+def process(prefix, params, ctx):
+    keys = decode_secret_key_list(ctx.list_secrets(prefix))
+    selected = []
+    for key in keys:
+        if key != params:
+            selected.append(key)
+    return encode_secret_key_list(selected)
+```
+
+## Handle delegate creation errors
+
+Use `status, key = ctx.try_create_delegate(code, params, cipher, nonce)`
+on any Python backend. On success, the status is zero and the key
+contains the 32-byte instance ID and 32-byte code hash. On failure,
+the status is the signed host code and the key is empty. Check the
+status before using the key.
+
+This example takes trusted child WASM from registration parameters.
+Restrict who can call the delegate before you enable child creation.
+
+```python
+from freenet.guest import SUCCESS, ERR_DEPTH_EXCEEDED
+
+
+def process(message, code, ctx):
+    cipher = ctx.random_bytes(32)
+    nonce = ctx.random_bytes(24)
+    status, key = ctx.try_create_delegate(code, b"", cipher, nonce)
+    if status == SUCCESS:
+        return key
+    if status == ERR_DEPTH_EXCEEDED:
+        return b"depth exceeded"
+    return b"creation failed"
+```
+
+| Constant in `freenet.guest` | Host value |
+| --- | ---: |
+| `ERR_DEPTH_EXCEEDED` | -20 |
+| `ERR_CREATIONS_EXCEEDED` | -21 |
+| `ERR_INVALID_WASM` | -23 |
+| `ERR_STORE_FAILED` | -24 |
+
+Other codes pass through unchanged. Supply a 32-byte cipher and a
+24-byte nonce. Invalid lengths fail before the host call. The original
+`ctx.create_delegate` still returns the key on success. A host failure
+now includes the signed code in the delegate error.

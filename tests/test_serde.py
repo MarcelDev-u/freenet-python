@@ -1,65 +1,21 @@
 """Check Rust and Python bincode codecs with the same typed record."""
 
-from dataclasses import dataclass
-from enum import Enum
 import os
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
-from typing import Annotated, Optional
+from typing import Annotated
 import unittest
 
 from freenet import serde as s
-
-
-class Status(Enum):
-    IDLE = 3
-    READY = 91
-
-
-class Event:
-    pass
-
-
-@dataclass
-class Reset(Event):
-    pass
-
-
-@dataclass
-class Changed(Event):
-    offset: s.I128
-    data: bytes
-
-
-@dataclass
-class Record:
-    serial: s.U128
-    status: Status
-    label: str
-    mark: s.Char
-    coordinates: tuple[s.F32, s.F64]
-    flags: Annotated[list[bool], s.Fixed(3)]
-    id: Annotated[bytes, s.Fixed(4)]
-    index: dict[str, Optional[s.I32]]
-    events: list[Annotated[Event, s.Variants(Reset, Changed)]]
-
-
-@dataclass
-class Tree:
-    children: list["Tree"]
-
-
-@dataclass
-class Forest:
-    roots: list["Tree"]
+from tests.serde_record import Changed, CODEC, Forest, Record, Reset, Status
+from tests.serde_record import Tree
 
 
 SAMPLE = Record(2**128 - 1, Status.READY, "Żółć", "🛰", (0.25, -5.75),
                 [True, False, False], b"rust", {"a": None, "b": -9},
                 [Reset(), Changed(-(2**127), bytes([0, 255]))])
-CODEC = s.BincodeEncoder(Record)
 CRATE = """
 [package]
 name = "sdk-schema"
@@ -74,20 +30,26 @@ serde = { version = "1", features = ["derive"] }
 """
 
 
+def rust_exchange(data, *, changed=False):
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "Cargo.toml").write_text(CRATE)
+        (root / "src").mkdir()
+        shutil.copyfile(Path(__file__).with_name("schema.rs"),
+                        root / "src/main.rs")
+        command = ["cargo", "run", "--quiet"]
+        if changed:
+            command.extend(["--", "changed"])
+        return subprocess.check_output(command, input=data, cwd=root)
+
+
 class SchemaTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("FREENET_TEST_RUST") == "1", "needs Cargo")
     def test_rust(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "Cargo.toml").write_text(CRATE)
-            (root / "src").mkdir()
-            shutil.copyfile(Path(__file__).with_name("schema.rs"),
-                            root / "src/main.rs")
-            data = CODEC.encode(SAMPLE)
-            output = subprocess.check_output(
-                ["cargo", "run", "--quiet"], input=data, cwd=root)
-            self.assertEqual(CODEC.decode(output), SAMPLE)
-            self.assertEqual(output, data)
+        data = CODEC.encode(SAMPLE)
+        output = rust_exchange(data)
+        self.assertEqual(CODEC.decode(output), SAMPLE)
+        self.assertEqual(output, data)
 
     def test_record(self):
         data = CODEC.encode(SAMPLE)

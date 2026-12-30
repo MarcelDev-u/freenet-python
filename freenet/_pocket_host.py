@@ -28,6 +28,12 @@ int fp_arg(py_Ref argv, int i, const unsigned char **out) {
 }
 void fp_int(int64_t n) { py_newint(py_retval(),n); }
 void fp_bool(int b) { py_newbool(py_retval(),b); }
+void fp_creation(int64_t status, const unsigned char *ptr, int n) {
+    py_newtuple(py_retval(), 2);
+    py_newint(py_tuple_getitem(py_retval(), 0), status);
+    unsigned char *data = py_newbytes(py_tuple_getitem(py_retval(), 1), n);
+    if (n) memcpy(data, ptr, n);
+}
 void fp_result(const unsigned char *ptr, int n) {
     unsigned char *data = py_newbytes(py_retval(),n);
     if (n) memcpy(data,ptr,n);
@@ -42,6 +48,13 @@ int fp_event(void *frame, Handler call, const unsigned char **out) {
     active = NULL;
     if (!ok) return -1;
     if (py_isnone(py_retval())) return -2;
+    if (py_istype(py_retval(),tp_tuple) && py_tuple_len(py_retval()) == 1) {
+        py_Ref error = py_tuple_getitem(py_retval(), 0);
+        if (!py_istype(error, tp_bytes)) return -1;
+        int n;
+        *out = py_tobytes(error, &n);
+        return -2 - n;
+    }
     if (!py_istype(py_retval(),tp_bytes)) return -1;
     int n;
     *out = py_tobytes(py_retval(), &n);
@@ -56,16 +69,27 @@ def background(**opts):
     return identity
 
 def _run_event(msg, params, call, event):
-    return process(msg, params, _Context(call)EVENT)
+    from freenet.guest import _delegate_call
+    return _delegate_call(process, msg, params, _Context(call)EVENT)
 
 class _Context:
     def __init__(self, call):
         self.call = call
+
+    def read_into(self, buffer):
+        if not isinstance(buffer, list):
+            raise TypeError("Supply a list for context bytes")
+        data = self.read_prefix(len(buffer))
+        for i in range(len(data)):
+            buffer[i] = data[i]
+        return len(data)
 """
 
 _ACTIONS = """
     def ask(self, ident, prompt, *choices):
         self.call(ident, b'ask', prompt, *choices)
+    def ask_json(self, ident, prompt, *choices):
+        self.call(ident, b'ask_json', prompt, *choices)
     def put_contract(self, code, params, state, related=None):
         pairs = []
         if related is not None:
@@ -91,8 +115,9 @@ _RUN = r"""
         let mut frame: &mut Handler = &mut handle;
         let mut ptr = std::ptr::null();
         let raw = std::ptr::from_mut(&mut frame).cast();
-        let size = fp_event(raw, dispatch, &mut ptr);
-        let data = match size {
+        let n = fp_event(raw, dispatch, &mut ptr);
+        FAILURE
+        let data = match n {
             NO_REPLY
             0 => Vec::new(),
             n if n > 0 && !ptr.is_null() =>
@@ -113,6 +138,7 @@ extern "C" {
     fn fp_arg(argv: *mut u8, i: i32, out: *mut *const u8) -> i32;
     fn fp_int(n: i64);
     fn fp_bool(b: i32);
+    fn fp_creation(status: i64, ptr: *const u8, size: usize);
     fn fp_result(ptr: *const u8, size: usize);
 }
 
@@ -142,6 +168,10 @@ _SPECIAL = """
     let items = choices.iter().map(|x| ClientResponse::new(x.to_vec()));
     output.push(ask(number, text, items.collect())?);
 }
+[b"ask_json", text, ref choices @ ..] => {
+    let items = choices.iter().map(|x| ClientResponse::new(x.to_vec()));
+    output.push(ask_json(number, text, items.collect())?);
+}
 [b"put_contract", code, params, state, ref pairs @ ..] => {
     let mut related = Vec::new();
     for pair in pairs.chunks(2) {
@@ -165,12 +195,14 @@ def _methods(callbacks: bool) -> tuple[str, str]:
         calls.update(events.ACCESSORS)
     guest = _GUEST.replace("EVENT", ", event" if callbacks else "")
     arms = []
-    results = {"bytes": "fp_result(value.as_ptr(), value.len())",
+    results = {"creation": "fp_creation(value.0, value.1.as_ptr(), "
+                           "value.1.len())",
+               "bytes": "fp_result(value.as_ptr(), value.len())",
                "int": "fp_int(value)", "bool": "fp_bool(value as i32)"}
     for name, (kind, count, template) in calls.items():
-        if name == "random_bytes":
-            guest += ("    def random_bytes(self, n):\n"
-                      "        return self.call(n, b'random_bytes')\n")
+        if name in {"random_bytes", "read_prefix"}:
+            guest += (f"    def {name}(self, n):\n"
+                      f"        return self.call(n, b'{name}')\n")
             count = 0
             expr = template.format("number")
         else:
@@ -187,7 +219,14 @@ def _methods(callbacks: bool) -> tuple[str, str]:
     if callbacks:
         guest += _ACTIONS
         arms.append(_SPECIAL)
-        for name in sorted(events.METHODS - {"put_contract", "ask"}):
+        for name in sorted(events.METHODS - events.PROMPTS - {"put_contract"}):
+            if name == "reply":
+                guest += ("    def reply(self, data, context=None):\n"
+                          "        if context is None: context = b''\n"
+                          "        self.call(0, b'reply', data, context)\n")
+                arms.append('[b"reply", data, context] => '
+                            'output.push(reply(data, context)?.into()),')
+                continue
             guest += (f"    def {name}(self, *args):\n"
                       f"        self.call(0, b'{name}', *args)\n")
             if name in actions:
@@ -214,7 +253,7 @@ def validate(fn: ast.FunctionDef) -> bool:
             or args.kwarg or args.defaults
             or (not callbacks and fn.decorator_list)):
         raise ValueError("Check the arguments to process")
-    methods = set(_delegate_host._CALLS)
+    methods = set(_delegate_host._CALLS) | {"read_into"}
     if callbacks:
         methods.update(events.METHODS, events.ACCESSORS)
     for node in ast.walk(fn):
@@ -231,6 +270,7 @@ def translate(fn: ast.FunctionDef) -> str:
     guest, arms = _methods(callbacks)
     run = _RUN.replace("METHODS", arms).replace(
         "NO_REPLY", "-2 => return Some(output)," if callbacks else "")
+    run = run.replace("FAILURE", events.POCKET_FAILURE)
     if not callbacks:
         run = 'if _input.kind != b"application" { return Some(output); }' + run
     return ("#![allow(unused_parens, dead_code)]\n"

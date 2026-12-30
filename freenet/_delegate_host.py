@@ -8,6 +8,10 @@ from typing import NoReturn
 from . import _delegate_events as events, _hooks
 
 
+_CREATE = ("ctx.create_delegate({0}, {1}, ({2}).try_into().ok()?, "
+           "({3}).try_into().ok()?)")
+
+
 # Each entry specifies the result, argument count and Rust expression.
 _CALLS = {
     "log": ("bool", 1, "{{ freenet_stdlib::log::info("
@@ -22,6 +26,11 @@ _CALLS = {
                         "match &_origin {{ Some(MessageOrigin::Delegate(k)) "
                         "=> k.bytes().to_vec(), _ => Vec::new() }}"),
     "read": ("bytes", 0, "ctx.read()"),
+    "read_prefix": ("bytes", 1, "{{ let n = u64::try_from({0}).ok()?;"
+                    " let cap = n.min(DelegateContext::MAX_SIZE as u64);"
+                    " let mut buf = vec![0u8; cap as usize];"
+                    " let count = ctx.read_into(&mut buf);"
+                    " buf.truncate(count); buf }}"),
     "len": ("int", 0, "ctx.len() as i64"),
     "is_empty": ("bool", 0, "ctx.is_empty()"),
     "write": ("bool", 1, "ctx.write({0})"),
@@ -35,10 +44,14 @@ _CALLS = {
                      "ctx.list_secrets({0}).iter().map(Vec::as_slice))"),
     "get_contract_state": ("bytes", 1, "ctx.get_contract_state("
                            "({0}).try_into().ok()?)"),
-    "create_delegate": ("bytes", 4,
-                        "{{ let (id, hash) = ctx.create_delegate({0}, {1}, "
-                        "({2}).try_into().ok()?, ({3}).try_into().ok()?"
-                        ").ok()?; [id, hash].concat() }}"),
+    "create_delegate": ("bytes", 4, "match " + _CREATE + " {{ "
+                        "Ok((id, hash)) => [id, hash].concat(), "
+                        "Err(code) => return delegate_reject("
+                        "DelegateError::Other(format!("
+                        '"create_delegate failed ({{code}})"))), }}'),
+    "try_create_delegate": ("creation", 4, "match " + _CREATE + " {{ "
+                            "Ok((id, hash)) => (0i64, [id, hash].concat()), "
+                            "Err(code) => (i64::from(code), Vec::new()), }}"),
 }
 _OPTIONAL = {"get_contract_state", "get_secret", "get_secret_len"}
 _TYPES = {"bytes": bytes, "int": int, "bool": bool}
@@ -125,7 +138,8 @@ class _Program:
             args = []
             for arg in node.args:
                 actual, code = self.expression(arg)
-                expected = "int" if attr.attr == "random_bytes" else "bytes"
+                numeric = attr.attr in {"random_bytes", "read_prefix"}
+                expected = "int" if numeric else "bytes"
                 if actual != expected:
                     _fail(arg, f"Expected {expected}")
                 args.append(code)
@@ -158,16 +172,23 @@ class _Program:
         return "vec![" + ", ".join(pairs) + "]"
 
     def action(self, node: ast.Call, attr: ast.Attribute) -> str:
-        if (not isinstance(attr.value, ast.Name)
-                or attr.value.id != self.host or node.keywords):
-            _fail(node, "Use a delegate method with positional arguments")
+        if not isinstance(attr.value, ast.Name) or attr.value.id != self.host:
+            _fail(node, "Use a delegate method")
+        inputs = node.args
+        if node.keywords:
+            if (attr.attr != "reply" or len(inputs) != 1
+                    or len(node.keywords) != 1
+                    or node.keywords[0].arg != "context"):
+                _fail(node, "Use positional arguments or reply context=")
+            inputs = [*inputs, node.keywords[0].value]
         args = []
-        for i, arg in enumerate(node.args):
+        for i, arg in enumerate(inputs):
             if attr.attr == "put_contract" and i == 3:
                 args.append(self.related(arg))
                 continue
             kind, code = self.expression(arg)
-            expected = "int" if attr.attr == "ask" and i == 0 else "bytes"
+            is_id = attr.attr in events.PROMPTS and i == 0
+            expected = "int" if is_id else "bytes"
             if kind != expected:
                 _fail(arg, f"Expected {expected}")
             args.append(code)
@@ -179,12 +200,14 @@ class _Program:
             if len(args) not in (minimum, minimum + 1):
                 _fail(node, "Supply IDs, state and an optional delta")
             message = events.update(related, args)
-        elif attr.attr == "ask":
+        elif attr.attr in events.PROMPTS:
             if len(args) < 2:
                 _fail(node, "Supply the request ID and prompt")
             choices = ", ".join(f"ClientResponse::new(({x}).to_vec())"
                                 for x in args[2:])
-            message = f"ask({args[0]}, {args[1]}, vec![{choices}])?"
+            message = f"{attr.attr}({args[0]}, {args[1]}, vec![{choices}])?"
+        elif attr.attr == "reply" and len(args) == 2:
+            message = f"reply({args[0]}, {args[1]})?"
         else:
             count, template = events.ACTIONS[attr.attr]
             if len(args) != count:
@@ -217,11 +240,24 @@ class _Program:
                                                "remove_secret", "log"}):
                 _, code = self.value(stmt.value)
                 lines.append(f"if !{code} {{ return None; }}")
-            elif (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
-                  and isinstance(stmt.targets[0], ast.Name)):
-                name = stmt.targets[0].id
+            elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                target = stmt.targets[0]
                 kind, code = self.value(stmt.value, keep=True)
                 local = f"_v{len(self.env)}"
+                if kind == "creation":
+                    if (not isinstance(target, ast.Tuple)
+                            or len(target.elts) != 2
+                            or not isinstance(target.elts[0], ast.Name)
+                            or not isinstance(target.elts[1], ast.Name)):
+                        _fail(stmt, "Assign the status and the delegate key")
+                    status, key = target.elts[0].id, target.elts[1].id
+                    self.bind(stmt, status, "int", local)
+                    self.bind(stmt, key, "bytes", local + "_key.as_slice()")
+                    lines.append(f"let ({local}, {local}_key) = {code};")
+                    continue
+                if not isinstance(target, ast.Name):
+                    _fail(stmt, "Assign one name")
+                name = target.id
                 if self.optional(stmt.value):
                     self.options[name] = local
                     ref = local + (".as_deref()?" if kind == "bytes" else "?")
@@ -232,6 +268,25 @@ class _Program:
             else:
                 _fail(stmt, "Use an assignment, a write or an early return")
         end = body[-1]
+        if isinstance(end, ast.Raise):
+            call = end.exc
+            variants = {"DelegateError": "Other", "DelegateDeser": "Deser"}
+            if (not isinstance(call, ast.Call) or end.cause or call.keywords
+                    or not isinstance(call.func, ast.Name)
+                    or call.func.id not in variants or len(call.args) != 1):
+                _fail(end, "Raise DelegateError or DelegateDeser with text")
+            reason = call.args[0]
+            if (isinstance(reason, ast.Constant)
+                    and isinstance(reason.value, str)):
+                text = f"&{list(reason.value.encode())}"
+            else:
+                kind, text = self.expression(reason)
+                if kind != "bytes":
+                    _fail(reason, "Supply text or UTF-8 bytes")
+            variant = variants[call.func.id]
+            lines.append(f"return delegate_reject(DelegateError::{variant}("
+                         f"std::str::from_utf8({text}).ok()?.to_owned()));")
+            return "\n".join(lines)
         if (self.callbacks and isinstance(end, ast.Return)
                 and (end.value is None or isinstance(end.value, ast.Constant)
                      and end.value.value is None)):
@@ -259,6 +314,10 @@ def translate(tree: ast.Module, *, interpreted: bool) -> str | None:
     fn = tree.body[0]
     args = fn.args
     actual = args.posonlyargs + args.args
+    if (fn.name == "process" and len(actual) in (1, 2)
+            and any(isinstance(n, ast.Raise) for n in ast.walk(fn))):
+        actual.extend([ast.arg(arg="_sdk_params"), ast.arg(arg="_sdk_ctx")]
+                      [len(actual) - 1:])
     if fn.name != "process" or len(actual) not in (3, 4):
         return None
     callbacks = len(actual) == 4

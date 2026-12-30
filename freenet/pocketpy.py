@@ -5,7 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from . import _batch, _freeze, _hooks, _validation
+from . import _batch, _delegate_events, _freeze, _hooks, _serde_build
+from . import _validation
 
 
 _BRIDGE = """#include <time.h>
@@ -23,12 +24,14 @@ static char *load(const char *path, int *size) {
     if (size) *size = n;
     return result;
 }
+/* CODEC_CALLS */
 /* CONTRACT_CALLS */
 static int started;
 int fp_start(const char *code) {
     if (!started) { py_initialize(); started=1; }
     else py_resetvm();
     py_callbacks()->importfile = load;
+    /* CODEC_SETUP */
     /* CONTRACT_SETUP */
     return py_exec(code,"contract.py",EXEC_MODE,NULL);
 }
@@ -115,7 +118,8 @@ def _bridge(source: str, root: Path) -> str:
         tree.body.extend(ast.parse(_batch.SHIM).body)
     if _validation.enabled(tree):
         tree.body.extend(ast.parse(_validation.SHIM).body)
-    if any(isinstance(fn, ast.FunctionDef) and fn.name == "validate"
+    if any(isinstance(fn, ast.FunctionDef)
+           and fn.name in {"validate", "process"}
            for fn in tree.body):
         tree.body.append(ast.parse("import freenet.guest").body[0])
     modules = _freeze.sources(tree, root)
@@ -124,7 +128,11 @@ def _bridge(source: str, root: Path) -> str:
         file = name.replace(".", "/") + ("/__init__.py" if package else ".py")
         cases.append(f"if (!strcmp(path, {_quote(file)})) "
                      f"data = {_quote(body)};")
-    return _BRIDGE.replace("MODULES", "\n    ".join(cases))
+    bridge = _BRIDGE.replace("MODULES", "\n    ".join(cases))
+    if "freenet.serde" in modules:
+        bridge = bridge.replace("/* CODEC_CALLS */", _serde_build.NATIVE)
+        bridge = bridge.replace("/* CODEC_SETUP */", _serde_build.SETUP)
+    return bridge
 
 
 def _entry(fn: ast.FunctionDef, inputs: tuple[str, ...]) -> str:
@@ -157,7 +165,7 @@ def _entry(fn: ast.FunctionDef, inputs: tuple[str, ...]) -> str:
         if n < 0 || ptr.is_null() { return None; }
         Some(std::slice::from_raw_parts(ptr, n as usize).to_vec())""")
     setup = "\n        ".join(args)
-    failure = "" if fn.name == "process" else """
+    failure = _delegate_events.POCKET_FAILURE if fn.name == "process" else """
         if n < -2 && !ptr.is_null() {
             let raw = std::slice::from_raw_parts(ptr, (-2 - n) as usize);
             let text = std::str::from_utf8(&raw[1..]).ok()?.to_owned();
@@ -235,6 +243,14 @@ def translate(source: str, kind: str) -> str:
                 target = "_sdk_validate"
             setup += f"{target} = _sdk_protect({target})\n"
         shim += f'r#"{setup}"#, '
+    else:
+        setup = """
+from freenet.guest import _delegate_call
+_sdk_process = process
+def process(*args):
+    return _delegate_call(_sdk_process, *args)
+"""
+        shim += f'r#"{setup}"#, '
     runtime = _RUNTIME + (
         f'static SRC: &str = concat!(include_str!("../{kind}.py"), '
         f'{shim}"\\0");\n')
@@ -260,9 +276,11 @@ def prepare(directory: str | Path, *, root: Path | None = None,
     kind = kinds[0]
     source = (path / f"{kind}.py").read_text(encoding="utf-8")
     from . import _contract_host, _pocket_build
-    code = translate(source, kind)
+    code = _serde_build.entry(translate(source, kind), kind, source)
     dependencies, names = _contract_host.select(source, kind)
     bridge = _bridge(dependencies, root or path)
+    if _serde_build.NATIVE in bridge:
+        code += _serde_build.CHECK
     code, bridge = _contract_host.bind(names, code, bridge)
     if kind == "delegate":
         from . import _pocket_host

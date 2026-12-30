@@ -5,11 +5,16 @@ from __future__ import annotations
 import ast
 import re
 
+from . import _hooks
+
 
 ACCESSORS = {
     "contract_id": ("bytes", 0, "_input.contract.to_vec()"),
     "succeeded": ("bool", 0, "_input.success"),
     "request_id": ("int", 0, "_input.request_id"),
+    "event_processed": ("bool", 0,
+                        "matches!(_inbound, InboundDelegateMsg::"
+                        "ApplicationMessage(m) if m.processed)"),
     "down_since_ms": ("int", 0, "_input.down_since"),
     "event_context": ("bytes", 0,
                       "_inbound.get_context().map(|v| v.as_ref().to_vec())"
@@ -38,7 +43,8 @@ ACTIONS = {
 }
 
 
-METHODS = set(ACTIONS) | {"update_contract", "update_related", "ask"}
+PROMPTS = {"ask", "ask_json"}
+METHODS = set(ACTIONS) | {"update_contract", "update_related"} | PROMPTS
 
 
 def update(related: bool, args: list[str]) -> str:
@@ -108,7 +114,7 @@ def manifest(decorators: list[ast.expr]) -> str:
             f"wakeups = [{', '.join(wakeups)}]))]")
 
 
-ADAPTER = """
+ADAPTER = _hooks.DELEGATE_ERRORS + """
 use freenet_stdlib::prelude::*;
 
 struct PythonDelegate;
@@ -218,6 +224,13 @@ fn send_delegate(key: &[u8], payload: &[u8]) -> Option<OutboundDelegateMsg> {
         DelegateMessage::new(target, sender, payload.to_vec())))
 }
 
+fn reply(payload: &[u8], context: &[u8]) -> Option<ApplicationMessage> {
+    if context.len() >= DelegateContext::MAX_SIZE { return None; }
+    Some(ApplicationMessage::new(payload.to_vec())
+        .with_context(DelegateContext::new(context.to_vec()))
+        .processed(true))
+}
+
 fn context_updated(data: &[u8]) -> Option<OutboundDelegateMsg> {
     if data.len() >= DelegateContext::MAX_SIZE { return None; }
     Some(OutboundDelegateMsg::ContextUpdated(
@@ -227,7 +240,17 @@ fn context_updated(data: &[u8]) -> Option<OutboundDelegateMsg> {
 fn ask(id: i64, text: &[u8], choices: Vec<ClientResponse<'static>>)
     -> Option<OutboundDelegateMsg> {
     let text = std::str::from_utf8(text).ok()?;
-    let prompt = serde_json::Value::String(text.into());
+    prompt(id, serde_json::Value::String(text.into()), choices)
+}
+
+fn ask_json(id: i64, data: &[u8], choices: Vec<ClientResponse<'static>>)
+    -> Option<OutboundDelegateMsg> {
+    prompt(id, serde_json::from_slice(data).ok()?, choices)
+}
+
+fn prompt(id: i64, prompt: serde_json::Value,
+          choices: Vec<ClientResponse<'static>>)
+    -> Option<OutboundDelegateMsg> {
     Some(OutboundDelegateMsg::RequestUserInput(UserInputRequest {
         request_id: id.try_into().ok()?,
         message: NotificationMessage::try_from(&prompt).ok()?,
@@ -235,6 +258,18 @@ fn ask(id: i64, text: &[u8], choices: Vec<ClientResponse<'static>>)
     }))
 }
 """
+
+
+POCKET_FAILURE = """
+        if n < -2 && !ptr.is_null() {
+            let raw = std::slice::from_raw_parts(ptr, (-2 - n) as usize);
+            let text = std::str::from_utf8(&raw[1..]).ok()?.to_owned();
+            return delegate_reject(match raw[0] {
+                0 => DelegateError::Deser(text),
+                1 => DelegateError::Other(text),
+                _ => return None,
+            });
+        }"""
 
 
 ENTRY = """
@@ -246,8 +281,8 @@ impl DelegateInterface for PythonDelegate {
         let Some(input) = Event::read(&inbound) else {
             return Ok(Vec::new());
         };
-        process_event(ctx, params.as_ref(), origin, &inbound, input)
-            .ok_or_else(|| DelegateError::Other("Invalid input".into()))
+        delegate_result(|| process_event(
+            ctx, params.as_ref(), origin, &inbound, input))
     }
 }
 

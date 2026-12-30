@@ -1,0 +1,180 @@
+"""Translate the schema annotations that PocketPy cannot inspect."""
+
+from __future__ import annotations
+
+import ast
+
+
+def _name(node: ast.expr) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def _schema(node: ast.expr) -> str:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return _schema(ast.parse(node.value, mode="eval").body)
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        if _name(node) in ("int", "float"):
+            raise ValueError("Specify a bincode numeric width")
+        return ast.unparse(node)
+    if (isinstance(node, ast.Call) and _name(node.func) == "type"
+            and len(node.args) == 1 and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value is None):
+        return "type(None)"
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        for first, last in ((node.left, node.right), (node.right, node.left)):
+            if isinstance(last, ast.Constant) and last.value is None:
+                return f"('option', {_schema(first)})"
+    if isinstance(node, ast.Subscript):
+        name = _name(node.value)
+        arg = node.slice
+        if name == "Optional":
+            return f"('option', {_schema(arg)})"
+        if name in ("list", "List"):
+            return f"('list', {_schema(arg)}, None)"
+        if isinstance(arg, ast.Tuple):
+            if name in ("tuple", "Tuple"):
+                items = ", ".join(map(_schema, arg.elts))
+                return f"('tuple', [{items}])"
+            if len(arg.elts) == 2:
+                left, right = arg.elts
+                if name in ("dict", "Dict"):
+                    return f"('map', {_schema(left)}, {_schema(right)})"
+                if name == "Annotated" and isinstance(right, ast.Call):
+                    tag = _name(right.func)
+                    if tag == "Fixed" and len(right.args) == 1:
+                        n = ast.literal_eval(right.args[0])
+                        if type(n) is int and 0 <= n < 2**31:
+                            if _name(left) == "bytes":
+                                return f"('bytes', {n})"
+                            if (isinstance(left, ast.Subscript)
+                                    and _name(left.value) in ("list", "List")):
+                                return f"('list', {_schema(left.slice)}, {n})"
+                    if tag == "Variants" and right.args:
+                        types = ", ".join(map(_schema, right.args))
+                        return f"('variants', [{types}])"
+    raise ValueError(f"Unsupported bincode schema: {ast.unparse(node)}")
+
+
+class _Lower(ast.NodeTransformer):
+    def visit_ImportFrom(self, node):
+        if node.module == "typing":
+            node.names = [n for n in node.names if n.name != "Annotated"]
+            return node if node.names else None
+        return node
+
+    def visit_Call(self, node):
+        if _name(node.func) == "BincodeEncoder" and node.args:
+            plan = _schema(node.args[0])
+            node.args[0] = ast.parse(plan, mode="eval").body
+            return node
+        return self.generic_visit(node)
+
+    def visit_ClassDef(self, node):
+        self.generic_visit(node)
+        name = node.name
+        if any(isinstance(dec, ast.Call) and _name(dec.func) == "dataclass"
+               for dec in node.decorator_list):
+            raise ValueError("Use @dataclass without arguments in PocketPy")
+        if any(_name(b) == "Enum" for b in node.bases):
+            members = [f"{name}.{x.targets[0].id}" for x in node.body
+                       if isinstance(x, ast.Assign)
+                       and isinstance(x.targets[0], ast.Name)]
+            plan = f"('enum', [{', '.join(members)}])"
+        elif any(_name(dec) == "dataclass" for dec in node.decorator_list):
+            fields = []
+            for item in node.body:
+                if isinstance(item, ast.AnnAssign):
+                    schema = _schema(item.annotation)
+                    fields.append(f"({_name(item.target)!r}, {schema})")
+                    item.annotation = ast.Name(id="object", ctx=ast.Load())
+            plan = f"('record', [{', '.join(fields)}])"
+        else:
+            return node
+        metadata = ast.parse(f"{name}._sdk_schema = {plan}").body[0]
+        return [node, metadata]
+
+
+def lower(source: str, shared: bool = False) -> str:
+    """Generate field metadata without importing the user's module."""
+    markers: tuple[str, ...] = (
+        "BincodeEncoder", "freenet.serde", "from freenet import serde",
+    )
+    if shared:
+        markers += ("dataclass", "Enum")
+    if not any(t in source for t in markers):
+        return source
+    tree = _Lower().visit(ast.parse(source))
+    return ast.unparse(tree) + "\n"
+
+
+def entry(code: str, kind: str, source: str) -> str:
+    lowered = lower(source)
+    if lowered == source:
+        return code
+    marks = "#"
+    while '"' + marks in lowered:
+        marks += "#"
+    if len(marks) > 255:
+        raise ValueError("Cannot quote the bincode entry source")
+    return code.replace(f'include_str!("../{kind}.py")',
+                        f'r{marks}"{lowered}"{marks}')
+
+
+CHECK = """
+#[no_mangle]
+unsafe extern "C" fn sdk_utf8(text: *const u8, size: usize) -> i32 {
+    // PocketPy keeps these bytes alive until this call returns.
+    let bytes = std::slice::from_raw_parts(text, size);
+    std::str::from_utf8(bytes).is_ok() as i32
+}
+"""
+
+
+NATIVE = """
+extern int sdk_utf8(const unsigned char *, unsigned);
+static bool codec_string(int argc, py_StackRef argv) {
+    if (argc != 1 || !py_istype(py_arg(0), tp_bytes))
+        return TypeError("Expected bytes");
+    int n;
+    unsigned char *data = py_tobytes(py_arg(0), &n);
+    if (n && !sdk_utf8(data, n)) return ValueError("Invalid UTF-8");
+    py_newstrv(py_retval(), (c11_sv){(const char *)data, n});
+    return true;
+}
+
+static bool codec_float(int argc, py_StackRef argv) {
+    if (argc != 2 || !py_isint(py_arg(1))) return ValueError("Float size");
+    int64_t n = py_toint(py_arg(1));
+    if (n != 4 && n != 8) return ValueError("Float size");
+    if (py_isfloat(py_arg(0))) {
+        double d = py_tofloat(py_arg(0));
+        float f = (float)d;
+        if (n == 4 && __builtin_isfinite(d) && !__builtin_isfinite(f))
+            return ValueError("Float overflow");
+        unsigned char *out = py_newbytes(py_retval(), n);
+        if (n == 4) memcpy(out, &f, 4);
+        else memcpy(out, &d, 8);
+    } else {
+        if (!py_istype(py_arg(0), tp_bytes)) return TypeError("Float");
+        int size;
+        unsigned char *data = py_tobytes(py_arg(0), &size);
+        if (size != n) return ValueError("Invalid float");
+        float f;
+        double d;
+        if (n == 4) { memcpy(&f, data, 4); d = f; }
+        else memcpy(&d, data, 8);
+        py_newfloat(py_retval(), d);
+    }
+    return true;
+}
+"""
+
+SETUP = """
+    py_Ref codec = py_newmodule("_sdk_bincode");
+    py_bindfunc(codec, "convert", codec_float);
+    py_bindfunc(codec, "text", codec_string);
+"""

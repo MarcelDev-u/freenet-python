@@ -31,11 +31,16 @@ def rust(stmt: ast.Raise) -> str:
 
 
 def imports(tree: ast.Module, kind: str) -> ast.Module:
-    if kind == "contract":
-        tree.body = [node for node in tree.body if not (
-            isinstance(node, ast.ImportFrom) and not node.level
-            and node.module == "freenet.guest"
-            and all(a.name in NAMES and not a.asname for a in node.names))]
+    names = (NAMES if kind == "contract" else
+             {"DelegateError", "DelegateDeser"})
+    if kind in {"contract", "delegate"}:
+        for node in tree.body:
+            if (isinstance(node, ast.ImportFrom) and not node.level
+                    and node.module == "freenet.guest"):
+                node.names = [a for a in node.names
+                              if a.name not in names or a.asname]
+        tree.body = [node for node in tree.body
+                     if not isinstance(node, ast.ImportFrom) or node.names]
     return tree
 
 
