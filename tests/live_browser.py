@@ -62,6 +62,19 @@ async with NativeSession(url, timeout=10) as session:
     await session.send(bincode.get(status))
     assert (await session.recv(decode=bincode.decode)).data == b"authorized"
 
+    data = bytes(range(256)) * 2400
+    assert len(data) > wire.CHUNK_THRESHOLD
+    digest_bytes = wire.decode_key(target_hash)
+    await session.send(bincode.update(target, data, code_hash=digest_bytes))
+    assert (await session.recv(decode=bincode.decode)).kind == "update"
+    await session.send(bincode.get(target))
+    stream = await session.next_stream()
+    assert stream.header.key == wire.decode_key(target)
+    parts = [part async for part in stream]
+    assert len(parts) > 1
+    assert bincode.decode(b"".join(parts)).data == data
+    await session.disconnect("browser check complete")
+
 async with Client(url) as client:
     await client[status].write(b"passed")
 """
@@ -221,11 +234,15 @@ async def run(args, tmp):
         async with Client(url) as client:
             status = await client.deploy(contract, b"start",
                                          parameters=os.urandom(16))
+            target = await client.deploy(contract, b"empty",
+                                         parameters=os.urandom(16))
             params = os.urandom(16)
             app_id = wire.contract_id(contract, params)
             values = {
                 "url": url,
                 "status": status.address,
+                "target": target.address,
+                "target_hash": wire.encode_key(wire.code_hash(contract)),
                 "app_id": wire.encode_key(app_id),
                 "delegate_hash": wire.encode_key(wire.code_hash(delegate)),
                 "sdk_version": args.wheel.name.split("-")[1],
