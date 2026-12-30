@@ -186,3 +186,15 @@ A request returns no new state. Ask for all missing IDs in one call.
 Core can retry the hook with related states in the batch. Check each
 ID before use. Local tests on Core 1.0.1 and 1.0.2 verified one retry
 with a locally stored contract. A failed request can reject the update.
+
+## Mark a state as missing
+
+Use `await client.put(code, data, related={key: None})` to identify a
+dependency without supplying its state. This also works with
+`client.deploy`. An empty byte string means that the state is present.
+
+The SDK selects a separate native session for that PUT because the
+FlatBuffers reader treats every listed state as present. The session
+uses the same endpoint, authentication and limits. It sends the request
+once. An endpoint that accepts only FlatBuffers cannot handle this form.
+Use bytes for all states with `wire.put` and `put_and_subscribe`.
