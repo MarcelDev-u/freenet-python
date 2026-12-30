@@ -97,3 +97,47 @@ class MemoryTests(unittest.TestCase):
         ret = api["summarize_state"](store, send(b""), send(b"abc"))
         self.assertEqual(mem.contract_result(ret),
                          (3, pack("<IQ", 0, 3) + b"abc"))
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_WASMTIME") == "1",
+                         "needs Wasmtime, Cargo and Zig")
+    def test_delegate(self):
+        import shutil
+        import wasmtime as wt
+        from freenet import ApplicationMessage, delegate_abi as abi
+        from tests.test_guest_serde import build
+        from tests.test_json_record import BODY, DATA, EXPECTED
+
+        source = BODY + """
+def process(data, params, ctx, event):
+    ctx.reply(change(data), context=ctx.event_context())
+    return None
+"""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copyfile(Path(__file__).with_name("json_record.py"),
+                            root / "json_record.py")
+            code = Path(build(root, source, "delegate")).read_bytes()
+
+        store = wt.Store()
+        module = wt.Module(store.engine, code)
+
+        def unexpected(*args):
+            self.fail("Unexpected delegate host call")
+
+        imports = [wt.Func(store, item.type, unexpected)
+                   for item in module.imports]
+        api = wt.Instance(store, module, imports).exports(store)
+        mem = Memory(lambda: api["memory"].get_buffer_ptr(store))
+
+        def send(data):
+            ptr = api["__frnt__initiate_buffer"](store, len(data))
+            mem.buffer(ptr).write(data)
+            return ptr
+
+        message = ApplicationMessage(DATA, b"a\x00b")
+        origin = abi.encode_origin(None)
+        result = api["process"](store, send(b""), send(origin),
+                                send(abi.encode_inbound(message)))
+        reply = abi.decode_result(mem.delegate_result(result))
+        expected = ApplicationMessage(EXPECTED, message.context, True)
+        self.assertEqual(reply, (expected,))

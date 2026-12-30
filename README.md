@@ -14,6 +14,7 @@ It also supports the native bincode 1 client protocol of freenet-stdlib
 
 | Task | Guide |
 | --- | --- |
+| Share typed JSON records with Rust | `docs/json.md` |
 | Access guest memory from a WASM host | `docs/memory.md` |
 | Build a single Python contract or delegate | `docs/single-file.md` |
 | Bundle Python packages and loops | `docs/pocketpy.md` |
