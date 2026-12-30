@@ -1,0 +1,83 @@
+"""Call a compiled delegate without waiting for the node scheduler."""
+
+import os
+from pathlib import Path
+import shutil
+from struct import pack
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+from freenet import ApplicationMessage, RequestUserInput, bincode, wasm
+
+
+SOURCE = """
+@background(installed=True, node_started=True, wakeups={"refresh": 120})
+def process(data, params, ctx, event):
+    if event == b"application":
+        ctx.ask(12, data, b"yes", b"no")
+        return None
+    if event == b"user" and ctx.request_id() == 12:
+        return data
+    if event == b"node_started" and ctx.down_since_ms() == 123:
+        return b"restart"
+    return event + data
+"""
+
+RUN = """
+const fs = require("node:fs");
+const code = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+const hooks = {};
+for (const x of WebAssembly.Module.imports(code)) {
+    hooks[x.module] ??= {};
+    hooks[x.module][x.name] = () => { throw Error(x.name); };
+}
+const {exports: api} = new WebAssembly.Instance(code, hooks);
+function input(data) {
+    const ref = api.__frnt__initiate_buffer(Math.max(1, data.length));
+    const mem = Buffer.from(api.memory.buffer);
+    data.copy(mem, mem.readUInt32LE(Number(ref)));
+    mem.writeUInt32LE(data.length, mem.readUInt32LE(Number(ref) + 24));
+    return ref;
+}
+const empty = () => input(Buffer.alloc(0));
+const msg = input(fs.readFileSync(0));
+const ret = Number(api.process(empty(), empty(), msg));
+const mem = Buffer.from(api.memory.buffer);
+const start = mem.readUInt32LE(ret);
+process.stdout.write(mem.subarray(start, start + mem.readUInt32LE(ret + 8)));
+"""
+
+
+class LifecycleTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY") == "1" and
+                         shutil.which("node"), "needs Zig and Node.js")
+    def test_guest(self):
+        with TemporaryDirectory() as tmp:
+            project = wasm.create(Path(tmp) / "d", "delegate",
+                                  backend="pocketpy", source=SOURCE)
+            target = Path(tmp) / "guest.wasm"
+            target.write_bytes(wasm.build(project))
+
+            def call(payload):
+                data = subprocess.check_output(
+                    ["node", "-e", RUN, str(target)], input=payload)
+                result = bincode._Reply(data)
+                self.assertEqual(result.u32(), 0)
+                message, = result.many(result.message)
+                self.assertFalse(result.data)
+                return message
+
+            # Inbound tags 10 and 9 select lifecycle and wakeup events.
+            cases = [(pack("<II", 10, 0), b"installed"),
+                     (pack("<IIBQ", 10, 1, 1, 123), b"restart"),
+                     (pack("<IQ", 9, 7) + b"refresh", b"wakeuprefresh")]
+            for payload, expected in cases:
+                self.assertEqual(call(payload),
+                                 ApplicationMessage(expected, processed=True))
+
+            prompt = call(bincode._inbound(b"Choose"))
+            self.assertEqual(prompt, RequestUserInput(
+                12, b'"Choose"', (b"yes", b"no")))
+            reply = call(bincode._inbound(prompt.reply(b"yes")))
+            self.assertEqual(reply, ApplicationMessage(b"yes", processed=True))
