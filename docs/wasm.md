@@ -130,3 +130,16 @@ repository root, run `python -m tests.live_builds --port 18759`. Replace
 18759 with the WebSocket port of the node. The test publishes two
 contracts and checks updates and delegate replies. It removes the
 delegates. The contracts stay in the local data store.
+
+## Share a Cargo target directory
+
+Independent projects can use the same `CARGO_TARGET_DIR` even when
+their crates have the same name. The SDK asks Cargo for the library
+name. It compiles the final crate with `cargo rustc` and reads the
+linked module from a private temporary directory. The file keeps the
+original library name because that name can affect the module bytes.
+
+Cargo can reuse compiled dependencies. The final crate builds on each
+call. Use the bytes returned by `wasm.build` or `wasm.build_file`, or
+the file written by the CLI. A shared target directory can contain
+older modules. Keep each project's sources unchanged during a build.

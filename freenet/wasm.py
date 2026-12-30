@@ -219,28 +219,45 @@ def build_file(source: str | Path, *, backend: Backend = "static",
         return _cargo(path, options, False)
 
 
-def _cargo(directory: Path, options: list[str], locked: bool,
-           objects: list[Path] | None = None) -> bytes:
-    command = "rustc" if objects else "build"
-    args = ["cargo", command, *options, "--lib", "--target",
-            "wasm32-unknown-unknown",
-            "--message-format=json-render-diagnostics"]
+def _module_name(directory: Path, locked: bool) -> str:
+    """Keep the original file name in the WebAssembly name section."""
+    args = ["cargo", "metadata", "--format-version", "1", "--no-deps"]
     if locked:
         args.append("--locked")
-    if objects:
-        args.extend(["--", "-Clink-arg=--unresolved-symbols=report-all"])
-        args.extend(f"-Clink-arg={obj}" for obj in objects)
     result = subprocess.run(args, cwd=directory, check=True,
-                            stdout=subprocess.PIPE, text=True)
-    paths: set[Path] = set()
-    for line in result.stdout.splitlines():
-        item = json.loads(line)
-        if item.get("reason") == "compiler-artifact":
-            paths.update(Path(p) for p in item["filenames"]
-                         if p.endswith(".wasm"))
-    if len(paths) != 1:
-        raise ValueError("Expected one WASM module")
-    code = paths.pop().read_bytes()
+                            stdout=subprocess.PIPE, encoding="utf-8")
+    manifest = (directory / "Cargo.toml").resolve()
+    names = [
+        target["name"]
+        for package in json.loads(result.stdout)["packages"]
+        if Path(package["manifest_path"]).resolve() == manifest
+        for target in package["targets"]
+        if "cdylib" in target["crate_types"]
+    ]
+    if len(names) != 1:
+        raise ValueError("Expected one cdylib target in Cargo.toml")
+    return names[0] + ".wasm"
+
+
+def _cargo(directory: Path, options: list[str], locked: bool,
+           objects: list[Path] | None = None) -> bytes:
+    name = _module_name(directory, locked)
+    args = ["cargo", "rustc", *options, "--lib", "--target",
+            "wasm32-unknown-unknown"]
+    if locked:
+        args.append("--locked")
+    # Cargo can reuse another project's output for a crate of the same
+    # name. A unique link path also keeps the file private until we read it.
+    with TemporaryDirectory() as tmp:
+        output = Path(tmp).resolve() / name
+        args.extend(["--", f"--emit=link={output}"])
+        if objects:
+            args.append("-Clink-arg=--unresolved-symbols=report-all")
+            args.extend(f"-Clink-arg={obj}" for obj in objects)
+        subprocess.run(args, cwd=directory, check=True)
+        if not output.is_file():
+            raise ValueError("Expected one WASM module")
+        code = output.read_bytes()
     if not code.startswith(b"\0asm\x01\0\0\0"):
         raise ValueError("Invalid WASM header")
     return code

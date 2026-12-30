@@ -1,6 +1,5 @@
 """Check project selection and Cargo options without a Rust compiler."""
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -16,14 +15,18 @@ class Profiles(unittest.TestCase):
         self.root = Path(tmp.name)
         self.project = self.root / "sample"
         self.marker = self.project / ".freenet-backend"
-        target = self.root / "sample.wasm"
-        target.write_bytes(b"\0asm\1\0\0\0")
+        name = patch("freenet.wasm._module_name", return_value="sample.wasm")
+        name.start()
+        self.addCleanup(name.stop)
         cargo = patch("freenet.wasm.subprocess.run")
         self.addCleanup(cargo.stop)
         self.run = cargo.start()
-        self.run.return_value.stdout = json.dumps({
-            "reason": "compiler-artifact", "filenames": [str(target)]
-        })
+
+        def compile_module(args, **kwargs):
+            output = Path(args[-1].removeprefix("--emit=link="))
+            output.write_bytes(b"\0asm\1\0\0\0")
+
+        self.run.side_effect = compile_module
 
     def test_profiles(self):
         wasm.create(self.project)
