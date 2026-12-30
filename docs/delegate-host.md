@@ -56,6 +56,7 @@ Use positional arguments. Supply bytes unless the table specifies a number.
 | `ctx.now_ms()` | Node time in milliseconds since the Unix epoch |
 | `ctx.random_bytes(count)` | Random bytes from the node. Use an integer from 0 to 65535. |
 | `ctx.read()` | Current context bytes |
+| `ctx.read_prefix(n)` | At most the first `n` bytes of the context |
 | `ctx.len()`, `ctx.is_empty()` | Byte count or Boolean |
 | `ctx.write(data)`, `ctx.clear()` | True if the host replaced or cleared the context |
 | `ctx.has_secret(key)` | True if the secret exists |
@@ -103,6 +104,17 @@ def process(data, key, ctx, event):
 With static or embedded, use the check in an early return. A missing
 value used as bytes or an integer still stops processing. With PocketPy,
 returning `None` from a four-argument hook sends no extra reply.
+
+Use `ctx.read_prefix(n)` to read a header on any Python backend.
+Supply a nonnegative integer. The delegate asks the node for at most
+that many bytes. It caps the buffer at the Rust context limit of 409600
+bytes. A short read returns only the available bytes. A read error
+returns empty bytes, as in Rust when `read_into` returns zero.
+
+With PocketPy, `n = ctx.read_into(buffer)` fills a list of byte values.
+The method reads up to the list length and returns the count. It uses
+a temporary prefix and leaves the rest of the list unchanged. Static
+and embedded delegates have no mutable list arguments.
 
 The key list uses a four-byte unsigned little-endian length before each
 raw key. The host can limit the results. Use a narrower prefix for large
