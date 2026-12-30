@@ -1,5 +1,6 @@
 """Create and build trusted Rust projects for Freenet."""
 
+from dataclasses import dataclass, field
 from importlib import import_module
 import json
 import os
@@ -9,6 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from . import manifest
+from .wire import ContractKey
 
 DelegateManifest = manifest.DelegateManifest
 inspect_manifest = manifest.inspect_manifest
@@ -282,6 +284,45 @@ def _cargo(directory: Path, options: list[str], locked: bool,
     if not code.startswith(b"\0asm\x01\0\0\0"):
         raise ValueError("Invalid WASM header")
     return code
+
+
+@dataclass(frozen=True, slots=True)
+class WrappedContract:
+    """Contract code and parameters with their computed instance key."""
+
+    code: bytes = field(compare=False, repr=False)
+    parameters: bytes = field(default=b"", compare=False, repr=False)
+    key: ContractKey = field(init=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.code, bytes) or not isinstance(
+                self.parameters, bytes):
+            raise TypeError("Expected bytes for contract code and parameters")
+        key = ContractKey.from_code(self.code, self.parameters)
+        object.__setattr__(self, "key", key)
+
+    @classmethod
+    def from_versioned(cls, data: bytes | Path,
+                       parameters: bytes = b"") -> "WrappedContract":
+        """Verify and unpack versioned code before deriving the key."""
+        code, _ = load_versioned(data)
+        return cls(code, parameters)
+
+    @classmethod
+    def from_raw(cls, data: bytes | Path) -> "WrappedContract":
+        """Read the parameter and code sections used by Contract::try_from."""
+        from .bincode import _Reply
+
+        frame = _Reply(data.read_bytes() if isinstance(data, Path) else data)
+        parameters = frame.blob()
+        return cls(frame.blob(), parameters)
+
+    def to_raw(self) -> bytes:
+        """Write parameters then code, each with a little-endian u64 length."""
+        from .bincode import _size
+
+        return b"".join((_size(self.parameters), self.parameters,
+                         _size(self.code), self.code))
 
 
 def pack_versioned(code: bytes, version: str = "0.0.1") -> bytes:

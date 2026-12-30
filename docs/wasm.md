@@ -173,3 +173,24 @@ from freenet.host_imports import DECLARED_HOST_IMPORTS, inspect_imports
 
 unknown = set(inspect_imports(code)).difference(DECLARED_HOST_IMPORTS)
 ```
+
+## Load code with its contract parameters
+
+Use `wasm.WrappedContract(code, parameters)` with raw module bytes.
+The `key` attribute holds the instance ID and code hash. To read a
+versioned WASM file, use `wasm.WrappedContract.from_versioned(path,
+parameters)`. It verifies the stored code hash.
+
+Rust's `Contract::try_from` expects two sections, parameters followed by
+code. Each starts with an unsigned little-endian 64-bit length.
+`from_raw` accepts this format as bytes or a file path. Like Rust, it
+ignores any bytes after the second section. Truncated sections raise
+`ProtocolError`.
+
+```python
+from freenet import wasm
+
+spec = wasm.WrappedContract(code, b"example")
+saved = spec.to_raw()
+assert wasm.WrappedContract.from_raw(saved).key == spec.key
+```
