@@ -44,6 +44,7 @@ class _Reply:
     index: int = 0
     count: int | None = None
     received: int = 0
+    cancelled: bool = False
 
     @property
     def complete(self) -> bool:
@@ -71,7 +72,8 @@ class _Reply:
         self.count = total
         self.index += 1
         self.received = end
-        self.parts.append(data)
+        if not self.cancelled:
+            self.parts.append(data)
 
 
 class _Inbox:
@@ -90,6 +92,16 @@ class _Inbox:
         self.active.clear()
         self.waiting.clear()
         self.buffered = 0
+
+    def cancel(self, reply: _Reply) -> None:
+        if reply not in self.active:
+            return
+        reply.cancelled = True
+        while reply.parts:
+            self.pop(reply)
+        # Keep the ID until we validate the final chunk.
+        if reply.complete:
+            self.active.remove(reply)
 
     def _new(self, reply: _Reply) -> None:
         if len(self.active) >= self.capacity:
@@ -127,6 +139,10 @@ class _Inbox:
                 reply = _Reply(number)
                 self._new(reply)
             reply.append(index, count, frame[28:], limit)
+            if reply.cancelled:
+                if reply.complete:
+                    self.active.remove(reply)
+                return
             self.buffered += size
         if self.buffered > self.limit:
             raise ProtocolError("Native receive buffer is full")

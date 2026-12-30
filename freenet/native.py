@@ -40,6 +40,7 @@ class NativeStream:
         self._session = session
         self._reply = reply
         self._parts = session._consume(reply)
+        self._reader: asyncio.Task | None = None
 
     @property
     def header(self) -> StreamHeader | None:
@@ -57,17 +58,25 @@ class NativeStream:
         return self
 
     async def __anext__(self) -> bytes:
-        return await anext(self._parts)
+        if self._reader is not None:
+            raise RuntimeError("The handle already has a reader")
+        self._reader = asyncio.current_task()
+        try:
+            return await anext(self._parts)
+        finally:
+            self._reader = None
 
     async def assemble(self) -> bytes:
         """Read all remaining bytes from this reply."""
         return b"".join([part async for part in self])
 
     async def aclose(self) -> None:
-        """Abort the connection if this reply is incomplete."""
-        await self._parts.aclose()
-        if self._reply in self._session._inbox.active:
-            await self._session._abort()
+        """Discard the rest of this reply and keep the session open."""
+        self._session._inbox.cancel(self._reply)
+        if self._reader is not None:
+            self._reader.cancel()
+        else:
+            await self._parts.aclose()
 
 
 class NativeSession:
@@ -217,11 +226,16 @@ class NativeSession:
                 complete = True
                 raise error
             complete = True
+        except (GeneratorExit, asyncio.CancelledError):
+            self._inbox.cancel(reply)
+            raise
+        except BaseException:
+            if not complete:
+                await self._abort()
+            raise
         finally:
             if complete:
                 self._inbox.active.discard(reply)
-            else:
-                await self._abort()
 
     async def recv(self, *,
                    decode: Callable[[bytes], T] | None = None) -> bytes | T:
