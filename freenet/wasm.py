@@ -188,6 +188,10 @@ def build(directory: str | Path, *, locked: bool = False,
     if marker.exists():
         name = marker.read_text(encoding="utf-8").strip()
         _backend(name).prepare(path)
+        from . import _native_hooks
+
+        with _native_hooks.prepare(path) as objects:
+            return _cargo(path, options, locked, objects)
     return _cargo(path, options, locked)
 
 
@@ -215,12 +219,17 @@ def build_file(source: str | Path, *, backend: Backend = "static",
         return _cargo(path, options, False)
 
 
-def _cargo(directory: Path, options: list[str], locked: bool) -> bytes:
-    args = ["cargo", "build", *options, "--lib", "--target",
+def _cargo(directory: Path, options: list[str], locked: bool,
+           objects: list[Path] | None = None) -> bytes:
+    command = "rustc" if objects else "build"
+    args = ["cargo", command, *options, "--lib", "--target",
             "wasm32-unknown-unknown",
             "--message-format=json-render-diagnostics"]
     if locked:
         args.append("--locked")
+    if objects:
+        args.extend(["--", "-Clink-arg=--unresolved-symbols=report-all"])
+        args.extend(f"-Clink-arg={obj}" for obj in objects)
     result = subprocess.run(args, cwd=directory, check=True,
                             stdout=subprocess.PIPE, text=True)
     paths: set[Path] = set()
