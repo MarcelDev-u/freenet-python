@@ -22,7 +22,7 @@ def list_keys(ctx, request):
 
 
 def check(ctx):
-    for n in [-1, 65536, b"wrong"]:
+    for n in [-1, 67108865, 2147483648, 4294967296, b"wrong"]:
         try:
             ctx.random_bytes(n)
             return b"bad"
@@ -66,7 +66,7 @@ async def check(url):
                     if backend == "pocketpy":
                         await expect(b"checks", b"ok")
                     result = await agent.send(b"utility")
-                    assert len(result[0].payload) == 16
+                    assert len(result[0].payload) == 65537
                     print(backend, "utilities passed")
                     await expect(b"caller", b"")
                     await expect(os.urandom(32), b"missing")

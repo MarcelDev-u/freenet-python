@@ -14,7 +14,7 @@ def process(message, params, ctx):
         now = ctx.now_ms()
         nanos = ctx.now_ns()
         if now > 0 and nanos > 1000000000000000000:
-            return ctx.random_bytes(16)
+            return ctx.random_bytes(65537)
         return b""
     if message == b"caller":
         app = ctx.web_app()

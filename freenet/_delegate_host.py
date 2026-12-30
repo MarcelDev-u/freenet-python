@@ -19,7 +19,8 @@ _CALLS = {
     "now_ns": ("int", 0, "freenet_stdlib::time::now().timestamp_nanos_opt()?"),
     "now_ms": ("int", 0, "freenet_stdlib::time::now().timestamp_millis()"),
     "random_bytes": ("bytes", 1, "freenet_stdlib::rand::rand_bytes("
-                     "u16::try_from({0}).ok()? as u32)"),
+                     "u32::try_from({0}).ok()"
+                     ".filter(|&n| n <= 64 * 1024 * 1024)?)"),
     "web_app": ("bytes", 0,
                 "match &_origin {{ Some(MessageOrigin::WebApp(id)) => "
                 "id.as_bytes().to_vec(), _ => Vec::new() }}"),

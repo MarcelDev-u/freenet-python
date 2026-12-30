@@ -30,7 +30,9 @@ PROBE = ("from freenet_contract import unsafe_utc_millis, "
          "unsafe_utc_nanos, unsafe_random_bytes\n" + LOG.replace(
              "    return data", """    stamp = unsafe_utc_millis()
     log(str(unsafe_utc_nanos()))
-    nonce = unsafe_random_bytes(-1 if data == b"bad" else 8)
+    n = 67108865 if data == b"large" else 65536
+    nonce = unsafe_random_bytes(-1 if data == b"bad" else n)
+    assert len(nonce) == n
     log(str(stamp) + " " + str(len(nonce)))
     return data"""))
 

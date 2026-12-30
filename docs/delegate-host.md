@@ -58,7 +58,7 @@ Use positional arguments. Supply bytes unless the table specifies a number.
 | `ctx.log(text)` | Send UTF-8 bytes to the node log. Return True. |
 | `ctx.now_ns()` | Node time in nanoseconds since the Unix epoch |
 | `ctx.now_ms()` | Node time in milliseconds since the Unix epoch |
-| `ctx.random_bytes(count)` | Random bytes from the node. Use an integer from 0 to 65535. |
+| `ctx.random_bytes(count)` | Random bytes from the node. Use an integer from 0 to 67108864. |
 | `ctx.read()` | Current context bytes |
 | `ctx.read_prefix(n)` | At most the first `n` bytes of the context |
 | `ctx.len()`, `ctx.is_empty()` | Byte count or Boolean |
@@ -75,8 +75,11 @@ The node supplies the origin. A delegate caller replaces the web app
 origin. Do not treat an empty origin as proof of ownership. Context is
 temporary. Use secrets for persistent values.
 
-Keep secrets out of logs. The SDK limits each random request to 65535
-bytes. Contracts have separate [diagnostic imports](contract-host.md).
+Keep secrets out of logs. The SDK reserves room for copies by limiting
+each request to 64 MiB. This is one quarter of the default 256 MiB
+WASM memory limit in Core 1.0.1.
+Large requests can exhaust guest memory.
+Contracts have separate [diagnostic imports](contract-host.md).
 Never use clock or random output to determine replicated state.
 
 With static or embedded, a write, clear, set or remove call with no
