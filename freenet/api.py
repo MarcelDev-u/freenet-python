@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 from functools import cached_property
@@ -11,10 +12,13 @@ from typing import (Any, AsyncGenerator, Callable, Generic, Protocol, TypeVar,
 
 from . import wire
 from .subscriptions import Subscriptions
+from .transport import deadline
 from .delegates import Delegates
 
 T = TypeVar("T")
 Key = str | bytes
+Related = (Mapping[Key, bytes | None] | Mapping[str, bytes | None]
+           | Mapping[bytes, bytes | None])
 
 
 class StateCodec(Protocol[T]):
@@ -92,12 +96,53 @@ class Client(Delegates, Subscriptions):
             self._remember(key, result.code_hash)
         return result
 
+    async def _put_missing(self, code: bytes, state: bytes, parameters: bytes,
+                           related: Related) -> wire.Response:
+        from . import bincode
+        from .native import NativeSession
+
+        # FlatBuffers reads every listed dependency as present, even b"".
+        self._ensure_open()
+        digest = wire.code_hash(code)
+        key = wire._instance(digest, parameters)
+        states: dict[Key, bytes | None] = dict(related.items())
+        frame = bincode.put(code, state, parameters, related=states)
+        auth = self._headers.get("Authorization")
+        session = NativeSession(self._url, timeout=self._timeout,
+                                token=auth[7:] if auth else None,
+                                max_size=self._max_size)
+        async with deadline(self._timeout), self._slots:
+            self._ensure_open()
+            async with session:
+                self._ensure_open()
+                ws = session._socket()
+                self._sockets.add(ws)
+                try:
+                    await session.send(frame)
+                    result = await session.recv(decode=bincode.decode)
+                finally:
+                    self._sockets.discard(ws)
+        if not isinstance(result, wire.Response):
+            raise wire.ProtocolError("Expected a native PUT response")
+        _check(result, "put", key)
+        if result.code_hash != digest:
+            raise wire.ProtocolError("Unexpected contract code hash")
+        self._remember(key, digest)
+        return result
+
     async def put(self, code: bytes, state: bytes, *,
                   parameters: bytes = b"",
-                  related: wire.Related | None = None) -> wire.Response:
+                  related: Related | None = None) -> wire.Response:
         """Publish a contract. Supply related states as raw bytes."""
+        supplied: dict[Key, bytes] = {}
+        if related is not None:
+            for address, value in related.items():
+                if value is None:
+                    return await self._put_missing(code, state, parameters,
+                                                   related)
+                supplied[address] = value
         key, digest, frame = wire._prepare_put(code, state, parameters,
-                                               related)
+                                               supplied)
         result = await self.request(
             frame, check=lambda response: _check(response, "put", key)
         )
@@ -160,18 +205,18 @@ class Client(Delegates, Subscriptions):
     @overload
     async def deploy(
         self, code: bytes, state: bytes, *, parameters: bytes = b"",
-        related: wire.Related | None = None,
+        related: Related | None = None,
     ) -> Contract[bytes]: ...
 
     @overload
     async def deploy(self, code: bytes, state: T, *, codec: StateCodec[T],
                      parameters: bytes = b"",
-                     related: wire.Related | None = None) -> Contract[T]: ...
+                     related: Related | None = None) -> Contract[T]: ...
 
     async def deploy(self, code: bytes, state: Any, *,
                      codec: StateCodec[Any] = RAW,
                      parameters: bytes = b"",
-                     related: wire.Related | None = None) -> Contract[Any]:
+                     related: Related | None = None) -> Contract[Any]:
         """Publish a contract and return its typed handle."""
         response = await self.put(code, codec.encode(state),
                                   parameters=parameters, related=related)
