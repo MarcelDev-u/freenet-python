@@ -188,8 +188,12 @@ Read event details with these methods.
   since the Unix epoch or -1 if unavailable.
 - `ctx.event_context()` returns the event's context or empty bytes.
   The node can replace this field. Do not use it as an identity.
-- `ctx.event_processed()` returns the incoming application message's
-  `processed` flag. It returns `False` for other events.
+- `ctx.event_processed()` reads the flag from an application message
+  or a delegate message. It returns `False` for other events.
+- `ctx.sender_key()` and `ctx.target_key()` read the 64-byte sender and
+  target fields on a delegate message. They return empty bytes for other
+  events. For authorization, use the origin from `ctx.caller_key()`.
+  The fields in the message alone do not prove the sender's identity.
 
 ## Send a context with an application reply
 
@@ -211,10 +215,10 @@ def process(data, params, ctx, event):
     return None
 ```
 
-Each outgoing application message has `processed=True`. Hooks with two
-or three arguments keep the incoming application context in the reply.
-In a four-argument hook, a byte return and a one-argument `reply` both
-use an empty context. A reply context
+Application replies default to `processed=True`. Simple hooks with
+one, two or three arguments keep the incoming application context in
+the reply. In a four-argument hook, a byte return and a one-argument
+`reply` both use an empty context. A reply context
 does not change the delegate's working context. Core can replace context
 when it routes the batch. The compiled guest tests check the messages
 before Core processes them.
@@ -239,6 +243,21 @@ An incorrect ID length causes a delegate error.
 | `ctx.delta_related(id, other, delta)` | Supply a dependency's delta to the contract |
 | `ctx.subscribe(id)` | Request contract notifications |
 | `ctx.unsubscribe(id)` | Request removal of an existing subscription |
+
+You can supply `context=` and `processed=` on each reply, delegate
+message and contract request. The context defaults to empty bytes.
+Supply fewer than 409600 bytes. The flag must be a Boolean. Keep the
+default `False` on new requests. A node can skip dispatch if the flag
+is `True`. The node sets the sender key when it forwards a message.
+Prompts and context updates do not have these fields.
+
+```python
+def process(data, params, ctx, event):
+    if event == b"application":
+        ctx.get_contract(params, context=b"read")
+        ctx.subscribe(params, context=b"watch", processed=False)
+    return None
+```
 
 Use a fourth positional argument on `put_contract` to supply a dictionary
 literal such as `{other: data, missing: None}`. The two update methods

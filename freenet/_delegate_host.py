@@ -175,12 +175,16 @@ class _Program:
         if not isinstance(attr.value, ast.Name) or attr.value.id != self.host:
             _fail(node, "Use a delegate method")
         inputs = node.args
-        if node.keywords:
-            if (attr.attr != "reply" or len(inputs) != 1
-                    or len(node.keywords) != 1
-                    or node.keywords[0].arg != "context"):
-                _fail(node, "Use positional arguments or reply context=")
-            inputs = [*inputs, node.keywords[0].value]
+        options: dict[str, ast.expr] = {}
+        if attr.attr == "reply" and len(inputs) == 2:
+            options["context"] = inputs[1]
+            inputs = inputs[:1]
+        for kw in node.keywords:
+            if (attr.attr not in events.MESSAGES
+                    or kw.arg not in ("context", "processed")
+                    or kw.arg in options):
+                _fail(node, "Check the message options")
+            options[kw.arg] = kw.value
         args = []
         for i, arg in enumerate(inputs):
             if attr.attr == "put_contract" and i == 3:
@@ -206,13 +210,20 @@ class _Program:
             choices = ", ".join(f"ClientResponse::new(({x}).to_vec())"
                                 for x in args[2:])
             message = f"{attr.attr}({args[0]}, {args[1]}, vec![{choices}])?"
-        elif attr.attr == "reply" and len(args) == 2:
-            message = f"reply({args[0]}, {args[1]})?"
         else:
             count, template = events.ACTIONS[attr.attr]
             if len(args) != count:
                 _fail(node, f"Use {count} positional arguments")
             message = template.format(*args)
+        if attr.attr in events.MESSAGES:
+            metadata = {"context": 'b""', "processed":
+                        "true" if attr.attr == "reply" else "false"}
+            for name, value in options.items():
+                kind, code = self.expression(value)
+                if kind != ("bytes" if name == "context" else "bool"):
+                    _fail(value, "Supply context bytes or a Boolean flag")
+                metadata[name] = code
+            return events.emit(message, **metadata)
         return f"output.push({message}.into());"
 
     def block(self, body: list[ast.stmt]) -> str:
