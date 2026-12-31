@@ -5,11 +5,26 @@ from __future__ import annotations
 import ast
 from importlib.machinery import PathFinder
 from importlib.util import resolve_name
+from io import StringIO
 from pathlib import Path
 import sys
 import tokenize
+import unicodedata
 
 from . import _hints, _serde_build
+
+
+def check_names(source: str) -> None:
+    # PocketPy accepts only Unicode category Lo outside ASCII in names.
+    if source.isascii():
+        return
+    for token in tokenize.generate_tokens(StringIO(source).readline):
+        if token.type != tokenize.NAME:
+            continue
+        if any(not c.isascii() and unicodedata.category(c) != "Lo"
+               for c in token.string):
+            raise ValueError(f"PocketPy cannot read {token.string!r} "
+                             f"on line {token.start[0]}. Use an ASCII name.")
 
 
 def _requests(tree: ast.Module, package: str):
@@ -95,6 +110,7 @@ def sources(tree: ast.Module, root: Path) -> dict[str, tuple[str, bool]]:
             found[name] = source, bool(paths)
             package = name if paths else name.rpartition(".")[0]
             parsed = ast.parse(source, str(path))
+            check_names(source)
             modules[name] = parsed, bool(paths)
             todo.extend(_requests(parsed, package))
         if paths:

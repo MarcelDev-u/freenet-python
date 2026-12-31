@@ -204,6 +204,7 @@ def translate(source: str, kind: str) -> str:
     if len(source.encode()) > 2 ** 20:
         raise ValueError("Supply at most 1 MiB of Python source")
     tree = ast.parse(source)
+    _freeze.check_names(_hints.runtime(source))
     marker = _hooks.take_marker(tree, kind)
     signatures = _batch.signatures(tree, kind)
     dynamic = kind == "contract" and _validation.enabled(tree)

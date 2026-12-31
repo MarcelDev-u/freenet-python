@@ -81,6 +81,9 @@ and built-ins. Check the licenses before you distribute a dependency.
 Each hook starts with a fresh VM. Keep persistent state in the result.
 Use bytes for state, data and parameters. Compare individual bytes for
 ordering. PocketPy differs from CPython in syntax and built-in operations.
+Use ASCII names for portability. Outside ASCII, the PocketPy parser
+accepts only Unicode letters in category `Lo` in names. This restriction
+does not apply to string values or comments.
 A build checks the Python syntax and hook signatures. Test the WASM on a
 local node to find guest errors. An exception or an incorrect result type
 can cause Core to reject the operation.
