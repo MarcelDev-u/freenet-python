@@ -72,6 +72,31 @@ def get_delta(state, summary): return state
 
 
 class JsonRecordTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY"), "needs Zig")
+    def test_private_field(self):
+        source = """
+from dataclasses import dataclass
+from freenet import BincodeEncoder, JsonEncoder
+from freenet.serde import U8
+
+@dataclass
+class _Entry:
+    __value: U8
+
+binary = BincodeEncoder(_Entry)
+text = JsonEncoder(_Entry)
+
+def process(data):
+    if len(data) == 1:
+        return text.encode(binary.decode(data))
+    return binary.encode(text.decode(data))
+"""
+        expected = b'{"_Entry__value":8}'
+        with TemporaryDirectory() as tmp:
+            module = build(Path(tmp), source, "delegate")
+            self.assertEqual(process(module, b"\x08"), expected)
+            self.assertEqual(process(module, expected), b"\x08")
+
     def test_records(self):
         for frame in GOOD:
             self.assertEqual(CODEC.decode(frame), SAMPLE)
