@@ -36,7 +36,7 @@ class BrowserRunner(unittest.IsolatedAsyncioTestCase):
             self.assertIn(self.root / folder, command)
 
     def test_bundle(self):
-        wheel = self.root / "freenet_sdk-1-py3-none-any.whl"
+        wheel = self.root / "freenet-1-py3-none-any.whl"
         with self.assertRaisesRegex(ValueError, "base58"):
             list(runner.assets(self.root, wheel))
         for name in ("base58", "flatbuffers"):

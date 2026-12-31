@@ -69,8 +69,8 @@ def main():
         run("pip", "install", "--no-index", "--no-deps", "--target", tmp,
             wheel, cwd=tmp)
         dist, = distributions(path=[tmp])
-        if (dist.name != "freenet-sdk"
-                or source.name != f"freenet_sdk-{dist.version}.tar.gz"):
+        if (dist.name != "freenet"
+                or source.name != f"freenet-{dist.version}.tar.gz"):
             raise SystemExit("Incorrect project name or version")
         if dist.metadata.get("License-Expression") != "MIT":
             raise SystemExit("Incorrect license expression")

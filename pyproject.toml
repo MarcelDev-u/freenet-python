@@ -3,7 +3,7 @@ requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "freenet-sdk"
+name = "freenet"
 version = "0.2.0b1"
 description = "Async Python client for Freenet contracts over WebSockets"
 readme = "README.md"

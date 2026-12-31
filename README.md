@@ -72,7 +72,7 @@ high-level client can fetch and cache the missing hash automatically.
 
 ## Upgrade to 0.2.0b1
 
-The distribution changed from `freenet-async` to `freenet-sdk`.
+The distribution changed from `freenet-async` to `freenet`.
 Use a fresh virtual environment. Both distributions install the same
 `freenet` package. The old command `freenet-async` remains an alias.
 
@@ -124,10 +124,10 @@ Use a virtual environment. Select **one** installation method.
 
 - From the source directory, run `python -m pip install .`.
 - From a directory that contains one release wheel, run
-  `python -m pip install ./freenet_sdk-*.whl` in a POSIX shell.
-- After publication on PyPI, run `python -m pip install --pre freenet-sdk`.
+  `python -m pip install ./freenet-*.whl` in a POSIX shell.
+- After publication on PyPI, run `python -m pip install --pre freenet`.
 
-The distribution name is `freenet-sdk`. Import `freenet` in Python.
+The distribution name is `freenet`. Import `freenet` in Python.
 Run `freenet-sdk` or `python -m freenet` for the SDK commands.
 The `freenet` command starts the node. Check the SDK without a node.
 

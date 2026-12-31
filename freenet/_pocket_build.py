@@ -37,7 +37,7 @@ def _zig() -> str:
     path = shutil.which(binary or "zig")
     if not path or subprocess.check_output(
             [path, "version"], text=True).strip() != _ZIG:
-        raise ValueError(f"Install freenet-sdk[wasm] or set FREENET_ZIG "
+        raise ValueError(f"Install freenet[wasm] or set FREENET_ZIG "
                          f"to Zig {_ZIG}")
     return str(Path(path).resolve())
 
