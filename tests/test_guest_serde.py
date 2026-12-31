@@ -92,6 +92,33 @@ class GuestCodecTests(unittest.TestCase):
         self.assertEqual(codec.encode(Status.Ready), pack("<I", 1))
         self.assertIs(codec.decode(pack("<I", 0)), Status.Idle)
 
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY"), "needs Zig")
+    def test_variant_alias(self):
+        source = """
+from typing import Annotated
+from dataclasses import dataclass
+from freenet import BincodeEncoder
+from freenet.serde import Variants
+class Base:
+    pass
+
+@dataclass
+class A(Base):
+    pass
+
+Alias = A
+codec = BincodeEncoder(Annotated[Base, Variants(A, Alias)])
+def process(data):
+    try:
+        return codec.encode(codec.decode(data))
+    except ValueError:
+        return b"error"
+"""
+        with TemporaryDirectory() as tmp:
+            module = build(Path(tmp), source, "delegate")
+            for tag in (0, 1):
+                self.assertEqual(process(module, pack("<I", tag)), b"error")
+
     def test_duplicate_fields(self):
         for first, last in [("score", "score"), ("__x", "_Entry__x")]:
             source = (f"@dataclass\nclass Entry:\n    {first}: U8\n"
