@@ -45,7 +45,7 @@ CHECK = """
 from freenet import Client, NativeSession, DelegateKey, bincode, wire
 from importlib.metadata import version
 
-assert version("freenet-async") == sdk_version
+assert version("freenet-sdk") == sdk_version
 app = wire.decode_key(app_id)
 assert wire.contract_id(b"test", b"key").hex() == digest
 async with Client(url, timeout=10) as client:
@@ -107,8 +107,8 @@ try {
 
 
 def assets(root, wheel):
-    if not wheel.match("freenet_async-*-py3-none-any.whl"):
-        raise ValueError("Supply the freenet_async wheel")
+    if not wheel.match("freenet_sdk-*-py3-none-any.whl"):
+        raise ValueError("Supply the freenet_sdk wheel")
     modules = root / "node_modules"
     runtime = modules / "pyodide"
     for name in ("pyodide.js", "pyodide.asm.mjs", "pyodide.asm.wasm",

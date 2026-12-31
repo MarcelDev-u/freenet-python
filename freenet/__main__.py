@@ -124,7 +124,7 @@ async def _request(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="freenet-async")
+    parser = argparse.ArgumentParser(prog="freenet-sdk")
     commands = parser.add_subparsers(dest="command", required=True)
     key = commands.add_parser("id", help="Calculate the contract key offline")
     key.add_argument("wasm", type=Path)

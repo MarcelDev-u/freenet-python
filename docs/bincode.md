@@ -96,7 +96,7 @@ reject a generic union alias as a direct constructor argument.
 
 Save the first Python example with `Profile` in `profile_data.py`. Import the same
 codec on the client and in the guest. Build this delegate with
-`freenet-async build delegate.py --backend pocketpy`.
+`freenet-sdk build delegate.py --backend pocketpy`.
 
 ```python
 from profile_data import codec

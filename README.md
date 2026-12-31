@@ -1,4 +1,4 @@
-# Freenet Async
+# Freenet Python SDK
 
 Read, publish, and watch Freenet contracts from Python 3.10 or later.
 Use `async with Client()` to manage connections. Use `await client[key].read()`
@@ -70,6 +70,12 @@ Both `wire.update` and `bincode.update` accept a complete key. For an
 instance ID alone, pass `code_hash=` to these low-level functions. The
 high-level client can fetch and cache the missing hash automatically.
 
+## Upgrade to 0.2.0b1
+
+The distribution changed from `freenet-async` to `freenet-sdk`.
+Use a fresh virtual environment. Both distributions install the same
+`freenet` package. The old command `freenet-async` remains an alias.
+
 ## Upgrade from 0.2.0.dev8
 
 - Use `TypedContract` or `Field.as_contract` for a single state without
@@ -118,16 +124,16 @@ Use a virtual environment. Select **one** installation method.
 
 - From the source directory, run `python -m pip install .`.
 - From a directory that contains one release wheel, run
-  `python -m pip install ./freenet_async-*.whl` in a POSIX shell.
-- After publication on PyPI, run `python -m pip install freenet-async`.
+  `python -m pip install ./freenet_sdk-*.whl` in a POSIX shell.
+- After publication on PyPI, run `python -m pip install --pre freenet-sdk`.
 
-The distribution name is `freenet-async`. Import `freenet` in Python.
-Run `freenet-async` or `python -m freenet` for the SDK commands.
+The distribution name is `freenet-sdk`. Import `freenet` in Python.
+Run `freenet-sdk` or `python -m freenet` for the SDK commands.
 The `freenet` command starts the node. Check the SDK without a node.
 
 ```sh
 python -c "from freenet import Client"
-freenet-async --help
+freenet-sdk --help
 ```
 
 ## Compile a Python file
@@ -138,7 +144,7 @@ supported helper functions from local files and installed packages.
 A running node is optional.
 
 ```sh
-freenet-async build contract.py
+freenet-sdk build contract.py
 ```
 
 This creates `contract.wasm` next to the file. Use `--force` to replace
@@ -150,7 +156,7 @@ Python source in the module. Check the dependencies before distribution.
 
 ```sh
 python -m pip install '.[wasm]'
-freenet-async build contract.py --backend auto -o example.wasm
+freenet-sdk build contract.py --backend auto -o example.wasm
 ```
 
 ## Try a contract on a local node
@@ -160,13 +166,13 @@ Start a disposable test node with `freenet local` in a separate terminal.
 The following example stores one byte. It keeps the larger value on update.
 
 ```sh
-freenet-async init maximum --backend static
-freenet-async build maximum -o maximum.wasm
+freenet-sdk init maximum --backend static
+freenet-sdk build maximum -o maximum.wasm
 printf 'A' > initial.bin
 printf 'B' > next.bin
-key=$(freenet-async put maximum.wasm initial.bin)
-freenet-async update "$key" next.bin
-freenet-async get "$key"
+key=$(freenet-sdk put maximum.wasm initial.bin)
+freenet-sdk update "$key" next.bin
+freenet-sdk get "$key"
 ```
 
 The last command prints `B`. Use `--parameters FILE` with `put` for a
@@ -182,11 +188,11 @@ node requires a bearer token, set `FREENET_TOKEN`. The CLI reads this
 variable automatically. In Python, pass the token to `Client`.
 
 ```sh
-freenet-async get "$CONTRACT_KEY" > state.bin
+freenet-sdk get "$CONTRACT_KEY" > state.bin
 ```
 
 The CLI writes raw bytes to standard output. To use a different node,
-supply `--url` to `freenet-async get` or pass the URL to `Client(url, token=...)`.
+supply `--url` to `freenet-sdk get` or pass the URL to `Client(url, token=...)`.
 Use a trusted endpoint. Use `wss://` for remote connections.
 
 This program reads a contract that stores JSON. In Python, a key can be
@@ -253,7 +259,7 @@ To calculate the key offline, run the command below. Omit `--parameters`
 if the contract has no parameters.
 
 ```sh
-freenet-async id contract.wasm --parameters parameters.bin
+freenet-sdk id contract.wasm --parameters parameters.bin
 ```
 
 The example assumes that the contract accepts JSON and permits the write.
@@ -324,8 +330,13 @@ python -m tests.live --port 18759
 This checks initial and repeat deployment, code retrieval, deltas, notifications, explicit
 removal of subscriptions, native state reads and delegate messages.
 It does not test propagation between peers. Local mode can reject node
-diagnostics. See `check.yml.example` for fixture generation commands.
+diagnostics. See `CONTRIBUTING.md` for fixture checks.
 
 ## Development
 
 The author used OpenAI Codex to help write, test, and review this SDK.
+Contributors must disclose AI assistance in their pull requests.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+The SDK uses the [MIT license](LICENSE). See the
+[third-party notices](THIRD_PARTY_NOTICES.md) before you distribute WASM.

@@ -121,4 +121,4 @@ positional argument to change a default, for example `first(message, b"-")`.
   native library. Single-file builds do not copy extra Rust source.
 
 The file builder caches Cargo artifacts in the directory specified by
-`CARGO_TARGET_DIR` or under `~/.cache/freenet-async` by default.
+`CARGO_TARGET_DIR` or under `~/.cache/freenet-sdk` by default.

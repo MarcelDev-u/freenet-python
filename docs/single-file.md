@@ -26,7 +26,7 @@ def get_delta(state, summary):
 Compile it with one command.
 
 ```sh
-freenet-async build contract.py
+freenet-sdk build contract.py
 ```
 
 The command creates `contract.wasm` next to the source file. It prints
@@ -37,7 +37,7 @@ is [static compilation](static.md). Both backends accept a subset of
 Python. Choose an output path with `-o`.
 
 ```sh
-freenet-async build contract.py --backend embedded -o alternative.wasm
+freenet-sdk build contract.py --backend embedded -o alternative.wasm
 ```
 
 ## Build a delegate
@@ -54,8 +54,8 @@ as contracts unless you specify `--kind delegate`. To compile the same
 code from a file named `echo.py`, use the second command.
 
 ```sh
-freenet-async build delegate.py
-freenet-async build echo.py --kind delegate
+freenet-sdk build delegate.py
+freenet-sdk build echo.py --kind delegate
 ```
 
 ## Rebuild or change the output path
@@ -66,7 +66,7 @@ build. The CLI refuses to replace a symbolic link or the input file.
 For a different destination, create its parent directory before the build.
 
 ```sh
-freenet-async build contract.py --profile size --force
+freenet-sdk build contract.py --profile size --force
 ```
 
 Changing the profile or backend can change the module bytes and its key.
@@ -78,9 +78,9 @@ Use a [project](wasm.md) for a persistent Cargo manifest, a lockfile or
 backend. Use `--kind` and `--backend` only with Python file inputs.
 
 ```sh
-freenet-async init maximum --backend static
-freenet-async build maximum
-freenet-async build maximum --locked -o locked.wasm
+freenet-sdk init maximum --backend static
+freenet-sdk build maximum
+freenet-sdk build maximum --locked -o locked.wasm
 ```
 
 The first build creates `maximum.wasm` beside the directory. A directory
@@ -93,7 +93,7 @@ Use `auto` for one Python file if you permit the SDK to bundle Python
 source and the PocketPy interpreter. The default stays `static`.
 
 ```sh
-freenet-async build delegate.py --backend auto -o guest.wasm
+freenet-sdk build delegate.py --backend auto -o guest.wasm
 ```
 
 The Python API also accepts this option.

@@ -90,7 +90,7 @@ class AutoBuild(unittest.TestCase):
     @patch("freenet.wasm.build_file", return_value=b"compiled")
     def test_cli(self, compiler):
         self.file.write_text(ECHO)
-        args = ["freenet-async", "build", str(self.file), "--backend", "auto"]
+        args = ["freenet-sdk", "build", str(self.file), "--backend", "auto"]
         with patch.object(sys, "argv", args), contextlib.redirect_stdout(
                 io.StringIO()):
             main()

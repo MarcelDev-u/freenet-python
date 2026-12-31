@@ -26,7 +26,7 @@ class EasyBuildTests(unittest.TestCase):
 
     def cli(self, *args):
         self.messages = StringIO()
-        argv = ["freenet-async", "build", *map(str, args)]
+        argv = ["freenet-sdk", "build", *map(str, args)]
         with patch.object(sys, "argv", argv), redirect_stderr(self.messages), \
                 redirect_stdout(self.messages):
             main()

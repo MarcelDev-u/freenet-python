@@ -1,15 +1,18 @@
 [build-system]
-requires = ["setuptools>=70.1"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "freenet-async"
-version = "0.2.0.dev10"
+name = "freenet-sdk"
+version = "0.2.0b1"
 description = "Async Python client for Freenet contracts over WebSockets"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.10"
 keywords = ["freenet", "contracts", "asyncio", "flatbuffers", "websockets"]
 classifiers = [
+  "Development Status :: 4 - Beta",
   "Framework :: AsyncIO",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.10",
@@ -33,12 +36,19 @@ dev = [
   "build>=1",
   "flake8>=7",
   "readme-renderer[md]>=43",
-  "setuptools>=70.1",
+  "setuptools>=77.0.3",
   "twine>=6",
 ]
 
+[project.urls]
+Homepage = "https://github.com/MarcelDev-u/freenet-python"
+Repository = "https://github.com/MarcelDev-u/freenet-python"
+Documentation = "https://github.com/MarcelDev-u/freenet-python/tree/main/docs"
+Issues = "https://github.com/MarcelDev-u/freenet-python/issues"
+
 [project.scripts]
 freenet-async = "freenet.__main__:main"
+freenet-sdk = "freenet.__main__:main"
 
 [tool.setuptools]
 packages = ["freenet"]

@@ -17,7 +17,7 @@ The first build downloads the two PocketPy 2.2.1 release files and checks
 their SHA-256 digests. To build offline, set FREENET_POCKETPY_DIR to
 a directory that contains pocketpy.c and pocketpy.h from that release.
 Cache the Cargo dependencies first. Set FREENET_ZIG to use an existing
-Zig 0.14.1 executable. The SDK keeps the runtime under the freenet-async
+Zig 0.14.1 executable. The SDK keeps the runtime under the freenet-sdk
 directory in the user cache.
 
 ## Share modules with a desktop application

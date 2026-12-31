@@ -237,7 +237,7 @@ def build_file(source: str | Path, *,
         target = os.environ.get("CARGO_TARGET_DIR")
         if not target:
             base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
-            target = str(Path(base) / "freenet-async" / "target")
+            target = str(Path(base) / "freenet-sdk" / "target")
         options.extend(["--target-dir", str(Path(target).resolve())])
         return _cargo(path, options, False,
                       assets if selected == "pocketpy" else None)

@@ -28,7 +28,8 @@ def check_files(wheel, source):
     required = package | {
         "README.md", "RELEASE.md", "pyproject.toml", "tools/check_dist.py",
         "tests/reference.json", "tests/reference.cjs", "tests/__init__.py",
-        "MANIFEST.in", "check.yml.example",
+        "MANIFEST.in", "LICENSE", "THIRD_PARTY_NOTICES.md",
+        "CONTRIBUTING.md", "SECURITY.md",
     }
     required.update(f"tests/{p.name}" for p in (ROOT / "tests").glob("*.py"))
     for pattern in ("tests/*.json", "tests/*.cjs", "tests/*.rs",
@@ -68,9 +69,16 @@ def main():
         run("pip", "install", "--no-index", "--no-deps", "--target", tmp,
             wheel, cwd=tmp)
         dist, = distributions(path=[tmp])
-        if (dist.name != "freenet-async"
-                or source.name != f"freenet_async-{dist.version}.tar.gz"):
+        if (dist.name != "freenet-sdk"
+                or source.name != f"freenet_sdk-{dist.version}.tar.gz"):
             raise SystemExit("Incorrect project name or version")
+        if dist.metadata.get("License-Expression") != "MIT":
+            raise SystemExit("Incorrect license expression")
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            path, = [f for f in dist.files if f.name == name and
+                     f.parent.name == "licenses"]
+            if path.locate().read_bytes() != (ROOT / name).read_bytes():
+                raise SystemExit(f"Incorrect license file: {name}")
         classifiers = dist.metadata.get_all("Classifier", [])
         if len(set(classifiers)) != len(classifiers):
             raise SystemExit("Duplicate project classifier")
@@ -79,10 +87,11 @@ def main():
         if description.strip() != expected.strip() or not render(description):
             raise SystemExit("Incorrect or empty package description")
         scripts = dist.entry_points.select(group="console_scripts")
-        if scripts["freenet-async"].value != "freenet.__main__:main":
-            raise SystemExit("Incorrect command entry point")
-        script = ("Scripts/freenet-async.exe" if sys.platform == "win32"
-                  else "bin/freenet-async")
+        for name in ("freenet-sdk", "freenet-async"):
+            if scripts[name].value != "freenet.__main__:main":
+                raise SystemExit(f"Incorrect command entry point: {name}")
+        script = ("Scripts/freenet-sdk.exe" if sys.platform == "win32"
+                  else "bin/freenet-sdk")
         subprocess.run([Path(tmp) / script, "--help"], cwd=tmp, check=True,
                        env={**os.environ, "PYTHONPATH": tmp})
         shutil.copytree(ROOT / "tests", Path(tmp) / "tests")

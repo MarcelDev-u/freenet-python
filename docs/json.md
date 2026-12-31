@@ -61,7 +61,7 @@ assert codec.encode(value) == (
 ```
 
 A delegate can use the same schema. Save this code in `delegate.py`
-beside `reading.py`. Run `freenet-async build delegate.py --backend pocketpy`.
+beside `reading.py`. Run `freenet-sdk build delegate.py --backend pocketpy`.
 
 ```python
 from reading import codec

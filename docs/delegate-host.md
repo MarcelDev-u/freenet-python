@@ -26,8 +26,8 @@ def process(message, parameters, ctx):
 Save the code in `delegate.py`. Choose `static`, `embedded` or `pocketpy`.
 
 ```sh
-freenet-async init store --kind delegate --backend static --source delegate.py
-freenet-async build store -o store.wasm
+freenet-sdk init store --kind delegate --backend static --source delegate.py
+freenet-sdk build store -o store.wasm
 ```
 
 Use [the client](delegates.md) to register the module. This example

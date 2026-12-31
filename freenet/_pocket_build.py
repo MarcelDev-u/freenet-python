@@ -37,7 +37,7 @@ def _zig() -> str:
     path = shutil.which(binary or "zig")
     if not path or subprocess.check_output(
             [path, "version"], text=True).strip() != _ZIG:
-        raise ValueError(f"Install freenet-async[wasm] or set FREENET_ZIG "
+        raise ValueError(f"Install freenet-sdk[wasm] or set FREENET_ZIG "
                          f"to Zig {_ZIG}")
     return str(Path(path).resolve())
 
@@ -107,7 +107,7 @@ def objects(directory: Path, bridge: str) -> list[Path]:
     """Compile the bridge in a private directory for this build."""
     zig = _zig()
     base = os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache"
-    root = Path(base).resolve() / "freenet-async" / "pocketpy" / _VERSION
+    root = Path(base).resolve() / "freenet-sdk" / "pocketpy" / _VERSION
     root.mkdir(parents=True, exist_ok=True)
     source = _guest(_source(root, "pocketpy.c"))
     header = _source(root, "pocketpy.h")

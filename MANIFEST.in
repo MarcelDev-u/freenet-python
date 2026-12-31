@@ -3,6 +3,6 @@ include tests/*.py
 include tests/*.json
 include tests/*.rs
 include tests/*.cjs
-include check.yml.example
+include CONTRIBUTING.md SECURITY.md
 include RELEASE.md
 include tools/check_dist.py
