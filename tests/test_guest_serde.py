@@ -119,6 +119,13 @@ def process(data):
             for tag in (0, 1):
                 self.assertEqual(process(module, pack("<I", tag)), b"error")
 
+    def test_invalid_guest_fields(self):
+        for field in ("_sdk_schema", "(ignored)"):
+            source = (f"@dataclass\nclass Entry:\n    {field}: U8 = 2\n"
+                      "codec = BincodeEncoder(Entry)")
+            with self.assertRaisesRegex(ValueError, "field"):
+                _serde_build.lower(source)
+
     def test_duplicate_fields(self):
         for first, last in [("score", "score"), ("__x", "_Entry__x")]:
             source = (f"@dataclass\nclass Entry:\n    {first}: U8\n"
