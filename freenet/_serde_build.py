@@ -253,6 +253,7 @@ class _Lower(ast.NodeTransformer):
         elif any(_name(dec) == "dataclass" for dec in node.decorator_list):
             fields = []
             aliases = {}
+            names_seen = set()
             prefix = name.lstrip("_")
             for item in node.body:
                 if isinstance(item, ast.AnnAssign):
@@ -263,6 +264,10 @@ class _Lower(ast.NodeTransformer):
                     if prefix and key.startswith("__") and not key.endswith(
                             "__"):
                         aliases[key] = "_" + prefix + key
+                    wire_name = aliases.get(key, key)
+                    if wire_name in names_seen:
+                        raise ValueError(f"Duplicate field: {wire_name}")
+                    names_seen.add(wire_name)
                     item.annotation = ast.Name(id="object", ctx=ast.Load())
             plan = f"('record', [{', '.join(fields)}], {aliases!r})"
         else:

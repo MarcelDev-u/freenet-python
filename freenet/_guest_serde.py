@@ -332,8 +332,6 @@ def _json_plan(schema):
         aliases = plan[2]
         if aliases and not getattr(schema, "_sdk_positional", False):
             fields = [(aliases.get(k, k), t) for k, t in fields]
-            if len(dict(fields)) != len(fields):
-                raise ValueError("Duplicate JSON field name")
             attrs = {v: k for k, v in aliases.items()}
         else:
             attrs = {}
