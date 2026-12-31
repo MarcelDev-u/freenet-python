@@ -110,6 +110,9 @@ def _plan(schema: Any, records: dict[type, _Plan],
     if origin is dict and len(args) == 2:
         return _Plan("map", (child(args[0]), child(args[1])))
     if origin is tuple and schema is not Tuple and Ellipsis not in args:
+        # Python 3.10 represents typing.Tuple[()] with one empty argument.
+        if args == ((),):
+            return _Plan("tuple", ())
         return _Plan("tuple", tuple(map(child, args)))
     if isinstance(schema, type) and issubclass(schema, Enum):
         values = tuple(schema.__members__.values())
