@@ -1,5 +1,6 @@
 """Compare default Rust struct and enum layouts on both runtimes."""
 
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -107,6 +108,37 @@ fn main() {
 
 
 class LayoutTests(unittest.TestCase):
+    def test_marker_field(self):
+        for slots in (True, False):
+            @dataclass(slots=slots)
+            class Flags:
+                _sdk_positional: bool = True
+
+            for mode in ("strict", "rust"):
+                codec = JsonEncoder(Flags, compatibility=mode)
+                wire = b'{"_sdk_positional":true}'
+                self.assertEqual(codec.encode(Flags()), wire)
+                self.assertEqual(codec.decode(wire), Flags())
+                with self.assertRaises(ValueError):
+                    JsonEncoder(dict[Flags, bool]).encode({})
+
+    @unittest.skipUnless(os.getenv("FREENET_TEST_POCKETPY"), "needs Zig")
+    def test_guest_marker_field(self):
+        source = """
+from dataclasses import dataclass
+from freenet import JsonEncoder
+@dataclass
+class Flags:
+    _sdk_positional: bool = True
+codec = JsonEncoder(Flags)
+def process(data):
+    return codec.encode(Flags())
+"""
+        with TemporaryDirectory() as tmp:
+            module = build(Path(tmp), source, "delegate")
+            self.assertEqual(process(module, b"x"),
+                             b'{"_sdk_positional":true}')
+
     def test_records(self):
         self.assertEqual(JSON.encode(VALUE), DATA)
         self.assertEqual(BINARY.decode(BLOB), VALUE)
