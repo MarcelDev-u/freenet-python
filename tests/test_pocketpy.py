@@ -49,6 +49,20 @@ def contract(root):
 
 
 class GuestTests(unittest.TestCase):
+    def test_identifier(self):
+        source = "def process(data):\n    ilość = data\n    return ilość"
+        with self.assertRaisesRegex(ValueError, "ilość"):
+            pocketpy.translate(source, "delegate")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "helper.py").write_text(source, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "ilość"):
+                _freeze.sources(ast.parse("import helper"), root)
+        pocketpy.translate(source.replace("ilość", "字") + "  # ilość",
+                           "delegate")
+        pocketpy.translate('def process(data): return "ilość".encode()',
+                           "delegate")
+
     def test_package(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
