@@ -18,7 +18,7 @@ def _key_tag(schema):
             schema = plan[1]
         elif plan[0] == "record":
             _check(len(plan[1]) == 1 and getattr(
-                plan[2], "_sdk_positional", False))
+                plan[2], "@sdk.positional", False))
             schema = plan[1][0][1]
         else:
             _check(plan[0] in ("str", "char", "enum", "int", "bool"))
@@ -127,7 +127,7 @@ class Transfer:
             raise ValueError("Unknown JSON variant")
         if kind == "record":
             fields, cls = plan[1], plan[2]
-            positional = getattr(cls, "_sdk_positional", False)
+            positional = getattr(cls, "@sdk.positional", False)
             if write:
                 _check(type(value) is cls)
                 if positional:

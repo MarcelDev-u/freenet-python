@@ -402,7 +402,7 @@ class BincodeEncoder(Generic[T]):
 
 def positional(record: type[T]) -> type[T]:
     """Use Rust positional fields for a JSON record or enum payload."""
-    setattr(record, "_sdk_positional", True)
+    setattr(record, "@sdk.positional", True)
     return record
 
 

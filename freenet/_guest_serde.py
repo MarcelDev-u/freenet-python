@@ -324,7 +324,7 @@ def _join(parts):
 
 def positional(record):
     """Use Rust positional fields for a JSON record or enum payload."""
-    setattr(record, "_sdk_positional", True)
+    setattr(record, "@sdk.positional", True)
     return record
 
 
@@ -335,7 +335,7 @@ def _json_plan(schema):
     if plan[0] == "record":
         fields = plan[1]
         aliases = plan[2]
-        if aliases and not getattr(schema, "_sdk_positional", False):
+        if aliases and not getattr(schema, "@sdk.positional", False):
             fields = [(aliases.get(k, k), t) for k, t in fields]
             attrs = {v: k for k, v in aliases.items()}
         else:
