@@ -116,6 +116,8 @@ For the compiled example and Rust comparison, see
 [the guest tests](../tests/test_guest_serde.py).
 
 - Use plain `@dataclass` with positional fields and no dataclass base.
+  Use plain field names without parentheses. The guest reserves the
+  name `_sdk_schema` for record metadata.
   Declare each type before you use it. A quoted reference to the same
   record is valid. You can use `from __future__ import annotations`.
   Omit other future imports. Use direct `BincodeEncoder(T)`

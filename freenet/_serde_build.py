@@ -257,8 +257,12 @@ class _Lower(ast.NodeTransformer):
             prefix = name.lstrip("_")
             for item in node.body:
                 if isinstance(item, ast.AnnAssign):
-                    schema = _schema(item.annotation, self.units)
+                    if not item.simple:
+                        raise ValueError("Use a simple name for each field")
                     key = _name(item.target)
+                    if key == "_sdk_schema":
+                        raise ValueError("Reserved field name: _sdk_schema")
+                    schema = _schema(item.annotation, self.units)
                     fields.append(f"({key!r}, {schema})")
                     # CPython adds the class name to private fields.
                     if prefix and key.startswith("__") and not key.endswith(
