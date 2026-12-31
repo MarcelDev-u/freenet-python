@@ -159,7 +159,8 @@ class Transfer:
             result = {}
             for name, spec in fields:
                 if write:
-                    item = getattr(value, name)
+                    attr = plan[4].get(name, name) if len(plan) > 4 else name
+                    item = getattr(value, attr)
                 elif name in value:
                     item = value[name]
                 else:

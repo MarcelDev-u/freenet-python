@@ -252,12 +252,19 @@ class _Lower(ast.NodeTransformer):
             plan = f"('enum', [{', '.join(members)}], {names!r})"
         elif any(_name(dec) == "dataclass" for dec in node.decorator_list):
             fields = []
+            aliases = {}
+            prefix = name.lstrip("_")
             for item in node.body:
                 if isinstance(item, ast.AnnAssign):
                     schema = _schema(item.annotation, self.units)
-                    fields.append(f"({_name(item.target)!r}, {schema})")
+                    key = _name(item.target)
+                    fields.append(f"({key!r}, {schema})")
+                    # CPython adds the class name to private fields.
+                    if prefix and key.startswith("__") and not key.endswith(
+                            "__"):
+                        aliases[key] = "_" + prefix + key
                     item.annotation = ast.Name(id="object", ctx=ast.Load())
-            plan = f"('record', [{', '.join(fields)}])"
+            plan = f"('record', [{', '.join(fields)}], {aliases!r})"
         else:
             return node
         metadata = ast.parse(f"{name}._sdk_schema = {plan}").body[0]

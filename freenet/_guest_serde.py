@@ -328,9 +328,19 @@ def _json_plan(schema):
     if plan[0] == "enum":
         return "enum", zip(plan[2], plan[1])
     if plan[0] == "record":
+        fields = plan[1]
+        aliases = plan[2]
+        if aliases and not getattr(schema, "_sdk_positional", False):
+            fields = [(aliases.get(k, k), t) for k, t in fields]
+            if len(dict(fields)) != len(fields):
+                raise ValueError("Duplicate JSON field name")
+            attrs = {v: k for k, v in aliases.items()}
+        else:
+            attrs = {}
+
         def record(items):
-            return schema(*[items[k] for k, spec in plan[1]])
-        return ("record", plan[1], schema, record)
+            return schema(*[items[k] for k, spec in fields])
+        return ("record", fields, schema, record, attrs)
     return plan
 
 
