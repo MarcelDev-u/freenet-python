@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
-from typing import Annotated
+from typing import Annotated, Tuple
 import unittest
 
 from freenet import serde as s
@@ -45,6 +45,17 @@ def rust_exchange(data, *, changed=False):
 
 
 class SchemaTests(unittest.TestCase):
+    def test_collection_schema(self):
+        invalid = Annotated[list[s.U8, s.U16], s.Fixed(2)]
+        for cls in (s.BincodeEncoder, s.JsonEncoder):
+            for schema in (invalid, Tuple):
+                with self.subTest(cls=cls, schema=schema):
+                    with self.assertRaises(TypeError):
+                        cls(schema)
+            for schema in (tuple[()], Tuple[()]):
+                codec = cls(schema)
+                self.assertEqual(codec.decode(codec.encode(())), ())
+
     @unittest.skipUnless(os.getenv("FREENET_TEST_RUST") == "1", "needs Cargo")
     def test_rust(self):
         data = CODEC.encode(SAMPLE)
