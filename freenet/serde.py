@@ -8,7 +8,7 @@ from struct import Struct
 import sys
 from types import NoneType, UnionType
 from typing import (
-    Annotated, Any, Generic, TypeVar, Union, get_args, get_origin,
+    Annotated, Any, Generic, Tuple, TypeVar, Union, get_args, get_origin,
     get_type_hints,
 )
 
@@ -91,7 +91,7 @@ def _plan(schema: Any, records: dict[type, _Plan],
         if isinstance(tag, Fixed):
             if base is bytes:
                 return _Plan("bytes", tag.length)
-            if get_origin(base) is list and get_args(base):
+            if get_origin(base) is list and len(get_args(base)) == 1:
                 return _Plan("list", (child(get_args(base)[0]), tag.length))
         if isinstance(tag, Variants):
             if not all(is_dataclass(t) and issubclass(t, base)
@@ -109,7 +109,7 @@ def _plan(schema: Any, records: dict[type, _Plan],
         return _Plan("list", (child(args[0]), None))
     if origin is dict and len(args) == 2:
         return _Plan("map", (child(args[0]), child(args[1])))
-    if origin is tuple and Ellipsis not in args:
+    if origin is tuple and schema is not Tuple and Ellipsis not in args:
         return _Plan("tuple", tuple(map(child, args)))
     if isinstance(schema, type) and issubclass(schema, Enum):
         values = tuple(schema.__members__.values())
