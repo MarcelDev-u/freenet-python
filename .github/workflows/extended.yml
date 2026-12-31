@@ -1,0 +1,48 @@
+name: Extended SDK checks
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full commit SHA approved by the maintainer
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  interoperability:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Require an exact revision
+        env:
+          REVISION: ${{ inputs.commit }}
+        run: '[[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - run: python -m pip install '.[dev,wasm]'
+      - run: npm install --ignore-scripts --no-save @freenetorg/freenet-stdlib@0.4.0
+      - run: node tests/reference.cjs | diff - tests/reference.json
+      - run: node tests/related.cjs | diff - tests/related.json
+      - run: |
+          node tests/delegate.cjs | diff - <(python -c 'from tests.test_delegates import FRAME; print(FRAME.hex())')
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Compare local fixtures with Rust and compiled guests
+        env:
+          FREENET_TEST_RUST: '1'
+          FREENET_TEST_POCKETPY: '1'
+          CARGO_TARGET_DIR: ${{ runner.temp }}/guest-target
+        run: |
+          python -m unittest tests.test_rust_compat tests.test_serde \
+            tests.test_guest_serde tests.test_json_record tests.test_json_layouts \
+            tests.test_manifest_inputs tests.test_serde_compat tests.test_pocketpy
