@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Freenet Python SDK · @@VERSION@@</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+<noscript><style>
+#library[hidden] { display: grid !important }
+article[hidden] { display: block !important }
+#find,[data-copy] { display: none }
+@media(max-width: 760px) { #library[hidden] { display: flex !important } }
+</style></noscript>
+</head>
+<body>
+<header>
+<a href="#home">
+<svg viewBox="0 0 20 16" width="50" height="40" shape-rendering="crispEdges" aria-hidden="true">
+<path fill="#d2ed91" d="M7 0h8v1h2v5H9v2h8v1h2v5h-2v2H3v-1H1v-2H0V8h2v4h1v1h12v-2H7v-1H5V5h2V4h5V3H7z"/>
+<path fill="#143d37" d="M14 2h1v2h-1zM6 13h1v3H6zm4 0h1v3h-1z"/>
+<path fill="#ffae6f" d="M17 4h3v1h-3z"/>
+</svg>freenet<span>.py</span></a>
+<small>v@@VERSION@@ &nbsp; / &nbsp; Python @@PYTHON@@</small>
+</header>
+<nav><a href="#home">Home</a><a href="#doc-start">Manual</a><a href="#downloads">Downloads</a>
+<a href="https://github.com/MarcelDev-u/freenet-python" target="_blank" rel="noreferrer">GitHub</a>
+<a href="https://pypi.org/project/freenet/@@VERSION@@/" target="_blank" rel="noreferrer">PyPI</a></nav>
+<noscript><p class="notice">JavaScript is off. All guides are <a href="#library">below on this page</a> and <a href="https://github.com/MarcelDev-u/freenet-python/tree/v@@VERSION@@/docs" target="_blank" rel="noreferrer">on GitHub</a>.</p></noscript>
+<main id="home">
+<aside>
+<h2>Using the SDK</h2>
+<a href="#doc-start">Getting started</a>
+<a href="#doc-subscriptions">Subscriptions</a>
+<a href="#doc-streaming">Streaming</a>
+<a href="#doc-delegates">Delegates</a>
+<a href="#doc-wasm">Building WASM</a>
+<a href="#doc-browser">Browser client</a>
+<a href="#doc-compatibility">Rust compatibility</a>
+<a href="#doc-upgrade">Upgrade notes</a>
+<a href="#doc-guides">All guides by task</a>
+<h2 id="downloads">Files · @@VERSION@@</h2>
+<a href="https://github.com/MarcelDev-u/freenet-python/releases/tag/v@@VERSION@@">Release files and notes</a>
+<a href="https://pypi.org/project/freenet/@@VERSION@@/#files">Wheel and source on PyPI</a>
+</aside>
+<div>
+<h1>Python SDK for Freenet</h1>
+<p>Read and publish contracts, watch for updates and talk to delegates from Python. The SDK connects to your Freenet node over WebSockets.</p>
+<p><small>Independent project by MarcelDev-u. Not an official Freenet SDK.</small></p>
+<h2>Install</h2>
+<div class="install"><code id="pip">pip install freenet==@@VERSION@@</code><button data-copy="pip">Copy</button></div>
+<h2>Read a contract</h2>
+<p>Run <code>python read.py KEY</code> with the key of a contract on your node. The example prints the size of its state. <a href="#start-start-a-node">Start a node</a></p>
+<div class="file">read.py <button data-copy="sample">Copy code</button></div>
+<pre><code id="sample"><b>import</b> asyncio
+<b>import</b> sys
+<b>from</b> freenet <b>import</b> Client
+
+key = sys.argv[1]
+
+<b>async def</b> main():
+    <b>async with</b> Client() <b>as</b> client:
+        state = <b>await</b> client[key].read()
+        print(len(state), <i>"bytes"</i>)
+
+asyncio.run(main())</code></pre>
+</div>
+</main>
+<div id="library" hidden>
+<aside><details id="menu"><summary>Guides</summary>
+<input type="search" id="find" placeholder="Filter titles" aria-label="Filter titles">
+<p id="empty" role="status"></p>
+<div id="list">@@NAV@@</div></details></aside>
+<div id="text">@@ARTICLES@@</div>
+</div>
+<footer>AI-assisted development · <a href="LICENSE" download>MIT license</a> · <a href="THIRD_PARTY_NOTICES.md" download>Third-party notices</a></footer>
+</body></html>
