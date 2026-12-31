@@ -99,6 +99,17 @@ class GuestCodecTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "public enum"):
             _serde_build.lower(source.replace("Ready", "_Ready"))
 
+    def test_trailing_commas(self):
+        for codec in ("BincodeEncoder", "JsonEncoder"):
+            for schema in ("list[U8,]", "List[U8,]", "Option[U8,]",
+                           "Annotated[list[U8,], Fixed(1)]"):
+                source = f"codec = {codec}({schema})"
+                simple = source.replace("U8,]", "U8]")
+                self.assertEqual(_serde_build.lower(source),
+                                 _serde_build.lower(simple))
+            with self.assertRaises(ValueError):
+                _serde_build.lower(f"codec = {codec}(Optional[U8,])")
+
     def test_singleton_tuple(self):
         for codec in ("BincodeEncoder", "JsonEncoder"):
             for name in ("tuple", "Tuple"):
