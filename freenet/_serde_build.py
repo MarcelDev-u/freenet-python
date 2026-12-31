@@ -18,6 +18,12 @@ def _schema(node: ast.expr, units: set[str]) -> str:
     def child(item: ast.expr) -> str:
         return _schema(item, units)
 
+    def single(item: ast.expr) -> str:
+        # A trailing comma makes the subscript a tuple in the syntax tree.
+        if isinstance(item, ast.Tuple) and len(item.elts) == 1:
+            item = item.elts[0]
+        return child(item)
+
     def optional(item: ast.expr) -> str:
         inner = child(item)
         if inner in units or inner.startswith(("('option',", "('wrapped',")):
@@ -44,9 +50,9 @@ def _schema(node: ast.expr, units: set[str]) -> str:
         if name == "Optional":
             return optional(arg)
         if name == "Option":
-            return f"('wrapped', {child(arg)})"
+            return f"('wrapped', {single(arg)})"
         if name in ("list", "List"):
-            return f"('list', {child(arg)}, None)"
+            return f"('list', {single(arg)}, None)"
         if name in ("tuple", "Tuple"):
             fields = arg.elts if isinstance(arg, ast.Tuple) else [arg]
             items = ", ".join(map(child, fields))
@@ -65,7 +71,7 @@ def _schema(node: ast.expr, units: set[str]) -> str:
                                 return f"('bytes', {n})"
                             if (isinstance(left, ast.Subscript)
                                     and _name(left.value) in ("list", "List")):
-                                return f"('list', {child(left.slice)}, {n})"
+                                return f"('list', {single(left.slice)}, {n})"
                     if tag == "Variants" and right.args:
                         types = ", ".join(map(child, right.args))
                         return f"('variants', [{types}])"
