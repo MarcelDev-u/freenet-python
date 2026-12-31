@@ -92,6 +92,13 @@ class GuestCodecTests(unittest.TestCase):
         self.assertEqual(codec.encode(Status.Ready), pack("<I", 1))
         self.assertIs(codec.decode(pack("<I", 0)), Status.Idle)
 
+    def test_duplicate_fields(self):
+        for first, last in [("score", "score"), ("__x", "_Entry__x")]:
+            source = (f"@dataclass\nclass Entry:\n    {first}: U8\n"
+                      f"    {last}: U16\ncodec = BincodeEncoder(Entry)")
+            with self.assertRaisesRegex(ValueError, "Duplicate field"):
+                _serde_build.lower(source)
+
     def test_enum_metadata(self):
         source = ("class Status(Enum):\n    __doc__ = 'A status code.'\n"
                   "    Ready = 1\ncodec = BincodeEncoder(Status)")
