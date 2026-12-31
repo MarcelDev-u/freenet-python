@@ -90,6 +90,11 @@ def _integer(value, width, signed):
 
 def _plan(schema):
     if type(schema) is tuple:
+        if schema[0] == "variants":
+            # Two names can refer to the same class after import.
+            choices = schema[1]
+            if len(set(choices)) != len(choices):
+                raise ValueError("Supply distinct variants")
         return schema
     if schema is bytes:
         return ("bytes", None)
