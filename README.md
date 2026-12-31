@@ -125,7 +125,7 @@ Use a virtual environment. Select **one** installation method.
 - From the source directory, run `python -m pip install .`.
 - From a directory that contains one release wheel, run
   `python -m pip install ./freenet-*.whl` in a POSIX shell.
-- After publication on PyPI, run `python -m pip install --pre freenet`.
+- For the PyPI beta, run `python -m pip install freenet==0.2.0b1`.
 
 The distribution name is `freenet`. Import `freenet` in Python.
 Run `freenet-sdk` or `python -m freenet` for the SDK commands.
