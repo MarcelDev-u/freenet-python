@@ -39,6 +39,20 @@ The node still controls grants. The 4096-byte limit applies to the JSON.
 A reader maps future enum names to unknown. Keep the original payload
 when you need to preserve unknown fields.
 
+## Nesting limits
+
+Keep unknown top-level fields shallow. Python parses the entire JSON
+document before the SDK discards unknown fields. A deeply nested value
+can cause a `ManifestError` with `error.kind == "decode"` even if the manifest fits
+within 4096 bytes.
+
+In a test, an unknown field contained 1,100 nested arrays. CPython 3.10
+and 3.11 rejected the 2,232-byte manifest. CPython 3.12 and the Rust SDK
+0.12.4 accepted it. The exact parser limit depends on the runtime.
+
+Declared fields have a separate limit. All four readers rejected 127
+nested arrays in `lifecycle`.
+
 ## Check manifest failures
 
 Catch `freenet.manifest.ManifestError` to distinguish `not_wasm`,

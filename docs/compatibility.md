@@ -34,6 +34,11 @@ unit from `null`. Use [bincode](bincode.md) if you need that distinction.
 JSON float rounding can differ across languages in both modes. See
 [exact values and their source](json.md#preserve-exact-values-and-their-source).
 
+## Delegate manifests
+
+CPython 3.10 and 3.11 can reject deeply nested unknown fields that
+Rust skips. See [manifest nesting limits](manifest.md#nesting-limits).
+
 ## Native frames
 
 Use [decode_request and encode_request](native-requests.md) to read
